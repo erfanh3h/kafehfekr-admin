@@ -140,6 +140,10 @@ class BulkQuestionsImportRequest(BaseModel):
     items: List[dict]
 
 
+class BulkQuestionsDeleteRequest(BaseModel):
+    question_ids: List[str]
+
+
 class CreatePromoRequest(BaseModel):
     code: str = Field(..., min_length=3, max_length=32)
     title: Optional[str] = ""
@@ -187,8 +191,19 @@ async def admin_change_password(
 
 
 @router.get("/admins")
-async def get_all_admins(current_admin: dict = Depends(require_permission("admins:manage"))):
-    return {"admins": admin_service.list_admins()}
+async def get_all_admins(
+    page: int = 1,
+    limit: int = 20,
+    search: Optional[str] = None,
+    role: Optional[str] = None,
+    current_admin: dict = Depends(require_permission("admins:manage")),
+):
+    return admin_service.list_admins_paginated(
+        page=page,
+        limit=limit,
+        search=search,
+        role=role,
+    )
 
 
 @router.post("/admins")
@@ -243,12 +258,13 @@ async def get_analytics_overview(
 @router.get("/audit-logs")
 @router.get("/system/audit-logs")
 async def get_audit_logs(
-    limit: int = 50,
+    page: int = 1,
+    limit: int = 30,
     action: Optional[str] = None,
     search: Optional[str] = None,
     current_admin: dict = Depends(require_permission("dashboard:read")),
 ):
-    return {"logs": admin_service.list_audit_logs(limit=limit, action=action, search=search)}
+    return admin_service.list_audit_logs(page=page, limit=limit, action=action, search=search)
 
 
 # -------------------------------------------------------------
@@ -386,8 +402,21 @@ async def delete_user(
 # -------------------------------------------------------------
 
 @router.get("/games/live")
-async def get_live_games(current_admin: dict = Depends(require_permission("games:read"))):
-    return {"games": admin_service.list_live_games()}
+async def get_live_games(
+    page: int = 1,
+    limit: int = 20,
+    game_score_type: Optional[str] = None,
+    game_type: Optional[str] = None,
+    search: Optional[str] = None,
+    current_admin: dict = Depends(require_permission("games:read")),
+):
+    return admin_service.list_live_games(
+        page=page,
+        limit=limit,
+        game_score_type=game_score_type,
+        game_type=game_type,
+        search=search,
+    )
 
 
 @router.get("/games/history")
@@ -397,6 +426,7 @@ async def get_game_history(
     game_type: Optional[str] = None,
     game_score_type: Optional[str] = None,
     user_id: Optional[str] = None,
+    search: Optional[str] = None,
     current_admin: dict = Depends(require_permission("games:read")),
 ):
     return admin_service.list_game_history(
@@ -405,6 +435,7 @@ async def get_game_history(
         game_type=game_type,
         game_score_type=game_score_type,
         user_id=user_id,
+        search=search,
     )
 
 
@@ -515,6 +546,7 @@ async def get_purchases(
     market_type: Optional[str] = None,
     product_id: Optional[str] = None,
     user_id: Optional[str] = None,
+    search: Optional[str] = None,
     current_admin: dict = Depends(require_permission("economy:read")),
 ):
     return admin_service.list_purchases(
@@ -523,6 +555,7 @@ async def get_purchases(
         market_type=market_type,
         product_id=product_id,
         user_id=user_id,
+        search=search,
     )
 
 
@@ -535,9 +568,17 @@ async def get_clans(
     page: int = 1,
     limit: int = 20,
     search: Optional[str] = None,
+    sort_by: str = "clan_score",
+    sort_order: int = -1,
     current_admin: dict = Depends(require_permission("clans:read")),
 ):
-    return admin_service.list_clans(page=page, limit=limit, search=search)
+    return admin_service.list_clans(
+        page=page,
+        limit=limit,
+        search=search,
+        sort_by=sort_by,
+        sort_order=sort_order,
+    )
 
 
 @router.get("/clans/{clan_id}")
@@ -546,6 +587,27 @@ async def get_clan(
     current_admin: dict = Depends(require_permission("clans:read")),
 ):
     return admin_service.get_clan_full_details(clan_id)
+
+
+@router.get("/clans/{clan_id}/members")
+async def get_clan_members(
+    clan_id: str,
+    page: int = 1,
+    limit: int = 20,
+    search: Optional[str] = None,
+    current_admin: dict = Depends(require_permission("clans:read")),
+):
+    return admin_service.list_clan_members(clan_id=clan_id, page=page, limit=limit, search=search)
+
+
+@router.get("/clans/{clan_id}/challenges")
+async def get_clan_challenges(
+    clan_id: str,
+    page: int = 1,
+    limit: int = 20,
+    current_admin: dict = Depends(require_permission("clans:read")),
+):
+    return admin_service.list_clan_challenges(clan_id=clan_id, page=page, limit=limit)
 
 
 @router.put("/clans/{clan_id}")
@@ -588,9 +650,10 @@ async def get_reports(
     page: int = 1,
     limit: int = 20,
     status_filter: Optional[str] = None,
+    search: Optional[str] = None,
     current_admin: dict = Depends(require_permission("reports:read")),
 ):
-    return admin_service.list_reports(page=page, limit=limit, status_filter=status_filter)
+    return admin_service.list_reports(page=page, limit=limit, status_filter=status_filter, search=search)
 
 
 @router.put("/reports/{report_id}")
@@ -628,10 +691,18 @@ async def send_notification(
 
 @router.get("/notifications/history")
 async def get_notifications_history(
-    limit: int = 30,
+    page: int = 1,
+    limit: int = 20,
+    target_type: Optional[str] = None,
+    search: Optional[str] = None,
     current_admin: dict = Depends(require_permission("dashboard:read")),
 ):
-    return {"items": admin_service.list_admin_notifications(limit=limit)}
+    return admin_service.list_admin_notifications(
+        page=page,
+        limit=limit,
+        target_type=target_type,
+        search=search,
+    )
 
 
 # -------------------------------------------------------------
@@ -644,8 +715,13 @@ async def trigger_backup(current_admin: dict = Depends(require_permission("syste
 
 
 @router.get("/system/backups")
-async def list_backups(current_admin: dict = Depends(require_permission("system:backup"))):
-    return {"backups": admin_service.list_system_backups()}
+async def list_backups(
+    page: int = 1,
+    limit: int = 10,
+    search: Optional[str] = None,
+    current_admin: dict = Depends(require_permission("system:backup")),
+):
+    return admin_service.list_system_backups_paginated(page=page, limit=limit, search=search)
 
 
 @router.get("/system/backups/{filename}/download")
@@ -715,6 +791,14 @@ async def bulk_import_quiz_questions(
     current_admin: dict = Depends(require_permission("config:write")),
 ):
     return admin_service.bulk_import_questions(payload.items, admin_id=current_admin["_id"])
+
+
+@router.post("/questions/bulk-delete")
+async def bulk_delete_quiz_questions(
+    payload: BulkQuestionsDeleteRequest,
+    current_admin: dict = Depends(require_permission("config:write")),
+):
+    return admin_service.bulk_delete_questions(payload.question_ids, admin_id=current_admin["_id"])
 
 
 @router.put("/questions/{question_id}")
@@ -794,7 +878,9 @@ async def delete_promo_code(
 @router.get("/promos/{promo_id}/redemptions")
 async def get_promo_redemptions(
     promo_id: str,
-    limit: int = 50,
+    page: int = 1,
+    limit: int = 20,
+    search: Optional[str] = None,
     current_admin: dict = Depends(require_permission("economy:read")),
 ):
-    return admin_service.list_promo_redemptions(promo_id, limit=limit)
+    return admin_service.list_promo_redemptions(promo_id, page=page, limit=limit, search=search)

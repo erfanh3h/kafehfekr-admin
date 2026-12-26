@@ -3,14 +3,13 @@ import {
   ShoppingBag,
   Search,
   RefreshCw,
-  ChevronRight,
-  ChevronLeft,
   X,
   Download,
 } from 'lucide-react';
 import { ApiService } from '../services/api';
 import { DashboardStats, LangCode, PurchaseItem } from '../types';
-import { buildCsvContent, formatDateTime, formatNumber } from '../utils/adminUtils';
+import { buildCsvContent, formatDateTime, formatNumber, STORE_COIN_PACKS } from '../utils/adminUtils';
+import { Pagination } from './Pagination';
 
 interface PurchasesViewProps {
   stats: DashboardStats | null;
@@ -28,21 +27,24 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   const [purchases, setPurchases] = useState<PurchaseItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
 
   const [marketFilter, setMarketFilter] = useState('');
-  const [userSearchInput, setUserSearchInput] = useState('');
-  const [appliedUserId, setAppliedUserId] = useState('');
+  const [productFilter, setProductFilter] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
 
   const fetchPurchases = async () => {
     setLoading(true);
     try {
       const res = await ApiService.getPurchases({
         page,
-        limit: 20,
+        limit,
         market_type: marketFilter || undefined,
-        user_id: appliedUserId || undefined,
+        product_id: productFilter || undefined,
+        search: appliedSearch || undefined,
       });
       setPurchases(res.items || []);
       setTotal(res.total || 0);
@@ -56,7 +58,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
 
   useEffect(() => {
     fetchPurchases();
-  }, [page, marketFilter, appliedUserId]);
+  }, [page, limit, marketFilter, productFilter, appliedSearch]);
 
   const handleExportCSV = () => {
     const headers = ['ID', 'User ID', 'Username', 'Product ID', 'Market', 'Token', 'Date'];
@@ -130,25 +132,25 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
           onSubmit={(e) => {
             e.preventDefault();
             setPage(1);
-            setAppliedUserId(userSearchInput.trim());
+            setAppliedSearch(searchInput.trim());
           }}
         >
           <Search size={15} className="search-icon" />
           <input
             type="text"
             className="input-field"
-            placeholder={lang === 'fa' ? 'جستجو بر اساس شناسه کاربر...' : 'Filter by User ID...'}
-            value={userSearchInput}
-            onChange={(e) => setUserSearchInput(e.target.value)}
-            aria-label={lang === 'fa' ? 'جستجوی شناسه خریدار' : 'Filter by user ID'}
+            placeholder={lang === 'fa' ? 'جستجوی نام کاربر، شناسه یا توکن...' : 'Search username, User ID, or token...'}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            aria-label={lang === 'fa' ? 'جستجوی خریدار یا توکن' : 'Search buyer or token'}
           />
-          {(userSearchInput || appliedUserId) && (
+          {(searchInput || appliedSearch) && (
             <button
               type="button"
               className="search-clear"
               onClick={() => {
-                setUserSearchInput('');
-                setAppliedUserId('');
+                setSearchInput('');
+                setAppliedSearch('');
                 setPage(1);
               }}
             >
@@ -157,26 +159,46 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
           )}
         </form>
 
-        <div className="segmented">
-          {(
-            [
-              ['', 'همه مارکت‌ها', 'All Stores'],
-              ['bazaar', 'کافه‌بازار', 'Bazaar'],
-              ['myket', 'مایکت', 'Myket'],
-            ] as const
-          ).map(([val, fa, en]) => (
-            <button
-              key={val || 'all'}
-              type="button"
-              className={`segmented-btn ${marketFilter === val ? 'active' : ''}`}
-              onClick={() => {
-                setMarketFilter(val);
-                setPage(1);
-              }}
-            >
-              {lang === 'fa' ? fa : en}
-            </button>
-          ))}
+        <div className="toolbar-group">
+          <select
+            className="select-field"
+            style={{ width: 'auto', minWidth: 165 }}
+            value={productFilter}
+            onChange={(e) => {
+              setProductFilter(e.target.value);
+              setPage(1);
+            }}
+            aria-label={lang === 'fa' ? 'فیلتر بسته سکه' : 'Filter product pack'}
+          >
+            <option value="">{lang === 'fa' ? 'همه بسته‌ها' : 'All Coin Packs'}</option>
+            {Object.entries(STORE_COIN_PACKS).map(([pid, coins]) => (
+              <option key={pid} value={pid}>
+                {lang === 'fa' ? `بسته ${pid} (${formatNumber(coins, lang)} سکه)` : `Pack #${pid} (${coins} coins)`}
+              </option>
+            ))}
+          </select>
+
+          <div className="segmented">
+            {(
+              [
+                ['', 'همه مارکت‌ها', 'All Stores'],
+                ['bazaar', 'کافه‌بازار', 'Bazaar'],
+                ['myket', 'مایکت', 'Myket'],
+              ] as const
+            ).map(([val, fa, en]) => (
+              <button
+                key={val || 'all'}
+                type="button"
+                className={`segmented-btn ${marketFilter === val ? 'active' : ''}`}
+                onClick={() => {
+                  setMarketFilter(val);
+                  setPage(1);
+                }}
+              >
+                {lang === 'fa' ? fa : en}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -225,7 +247,15 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                       </div>
                     </td>
                     <td>
-                      <span className="tag accent mono">{p.product_id}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span className="tag accent mono">#{p.product_id}</span>
+                        {(p.coin_amount || STORE_COIN_PACKS[p.product_id]) && (
+                          <span className="tag emerald mono" style={{ fontSize: 11 }}>
+                            +{formatNumber(p.coin_amount || STORE_COIN_PACKS[p.product_id], lang)}{' '}
+                            {lang === 'fa' ? 'سکه' : 'coins'}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td>
                       <span className={`tag ${isBazaar ? 'emerald' : 'sapphire'}`}>
@@ -245,35 +275,19 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
           </tbody>
         </table>
 
-        {totalPages > 1 && (
-          <div className="pagination">
-            <span>
-              {lang === 'fa'
-                ? `صفحه ${formatNumber(page, lang)} از ${formatNumber(totalPages, lang)}`
-                : `Page ${page} of ${totalPages}`}
-            </span>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => p - 1)}
-              >
-                {lang === 'fa' ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
-                <span>{lang === 'fa' ? 'قبلی' : 'Prev'}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                <span>{lang === 'fa' ? 'بعدی' : 'Next'}</span>
-                {lang === 'fa' ? <ChevronLeft size={14} /> : <ChevronRight size={14} />}
-              </button>
-            </div>
-          </div>
-        )}
+        <Pagination
+          page={page}
+          totalPages={totalPages}
+          total={total}
+          limit={limit}
+          onPageChange={setPage}
+          onLimitChange={(nextLimit) => {
+            setLimit(nextLimit);
+            setPage(1);
+          }}
+          lang={lang}
+          alwaysShowWhenTotalPositive
+        />
       </div>
     </div>
   );

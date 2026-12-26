@@ -4,15 +4,16 @@ import {
   CheckCircle,
   XCircle,
   RefreshCw,
-  ChevronRight,
-  ChevronLeft,
   X,
   Ban,
   Bell,
+  Search,
+  RotateCcw,
 } from 'lucide-react';
 import { ApiService } from '../services/api';
 import { AdminUser, LangCode, ReportItem } from '../types';
 import { formatDateTime, formatNumber, hasAdminPermission } from '../utils/adminUtils';
+import { Pagination } from './Pagination';
 
 interface ReportsViewProps {
   currentAdmin: AdminUser | null;
@@ -32,9 +33,12 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   const [reports, setReports] = useState<ReportItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [statusFilter, setStatusFilter] = useState<'open' | 'resolved' | 'dismissed' | 'all'>('open');
+  const [searchInput, setSearchInput] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
 
   // Resolution modal state (replaces window.prompt)
   const [activeReport, setActiveReport] = useState<ReportItem | null>(null);
@@ -54,8 +58,9 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     try {
       const res = await ApiService.getReports({
         page,
-        limit: 20,
+        limit,
         status_filter: statusFilter,
+        search: appliedSearch || undefined,
       });
       setReports(res.items || []);
       setTotal(res.total || 0);
@@ -69,7 +74,18 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
 
   useEffect(() => {
     fetchReports();
-  }, [page, statusFilter]);
+  }, [page, limit, statusFilter, appliedSearch]);
+
+  const handleReopenReport = async (rep: ReportItem) => {
+    try {
+      await ApiService.updateReport(rep._id, 'open', rep.admin_notes || '');
+      onNotify(lang === 'fa' ? 'گزارش مجدداً باز شد.' : 'Report reopened.', 'info');
+      fetchReports();
+      onReportsChanged?.();
+    } catch (err: any) {
+      onNotify(err.message, 'error');
+    }
+  };
 
   const openResolutionModal = (rep: ReportItem, action: 'resolved' | 'dismissed') => {
     setActiveReport(rep);
@@ -151,6 +167,38 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
       </div>
 
       <div className="toolbar">
+        <form
+          className="search-box"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setPage(1);
+            setAppliedSearch(searchInput.trim());
+          }}
+        >
+          <Search size={15} className="search-icon" />
+          <input
+            type="text"
+            className="input-field"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder={lang === 'fa' ? 'جستجوی بازیکن، علت یا یادداشت...' : 'Search player, reason, or notes...'}
+            aria-label={lang === 'fa' ? 'جستجوی گزارش‌ها' : 'Search reports'}
+          />
+          {(searchInput || appliedSearch) && (
+            <button
+              type="button"
+              className="search-clear"
+              onClick={() => {
+                setSearchInput('');
+                setAppliedSearch('');
+                setPage(1);
+              }}
+            >
+              <X size={14} />
+            </button>
+          )}
+        </form>
+
         <div className="segmented" role="tablist">
           {(
             [
@@ -280,7 +328,17 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                           </button>
                         </div>
                       ) : (
-                        <span className="text-muted" style={{ fontSize: 12 }}>—</span>
+                        <div className="row-actions">
+                          <button
+                            type="button"
+                            className="btn-icon sm"
+                            onClick={() => handleReopenReport(r)}
+                            title={lang === 'fa' ? 'بازگشایی مجدد' : 'Reopen Report'}
+                            aria-label={`Reopen report ${r._id}`}
+                          >
+                            <RotateCcw size={14} className="text-amber" />
+                          </button>
+                        </div>
                       )}
                     </td>
                   )}
@@ -290,35 +348,19 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
           </tbody>
         </table>
 
-        {totalPages > 1 && (
-          <div className="pagination">
-            <span>
-              {lang === 'fa'
-                ? `صفحه ${formatNumber(page, lang)} از ${formatNumber(totalPages, lang)}`
-                : `Page ${page} of ${totalPages}`}
-            </span>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => p - 1)}
-              >
-                {lang === 'fa' ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
-                <span>{lang === 'fa' ? 'قبلی' : 'Prev'}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                <span>{lang === 'fa' ? 'بعدی' : 'Next'}</span>
-                {lang === 'fa' ? <ChevronLeft size={14} /> : <ChevronRight size={14} />}
-              </button>
-            </div>
-          </div>
-        )}
+        <Pagination
+          page={page}
+          totalPages={totalPages}
+          total={total}
+          limit={limit}
+          onPageChange={setPage}
+          onLimitChange={(nextLimit) => {
+            setLimit(nextLimit);
+            setPage(1);
+          }}
+          lang={lang}
+          alwaysShowWhenTotalPositive
+        />
       </div>
 
       {/* Inline Resolution Modal */}

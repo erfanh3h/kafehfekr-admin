@@ -11,8 +11,6 @@ import {
   X,
   Power,
   Sparkles,
-  ChevronRight,
-  ChevronLeft,
 } from 'lucide-react';
 import { ApiService } from '../services/api';
 import {
@@ -23,6 +21,7 @@ import {
   PromoRedemptionItem,
 } from '../types';
 import { formatDateTime, formatNumber, hasAdminPermission } from '../utils/adminUtils';
+import { Pagination } from './Pagination';
 
 interface PromosViewProps {
   currentAdmin: AdminUser | null;
@@ -51,6 +50,7 @@ export const PromosView: React.FC<PromosViewProps> = ({
   const [promos, setPromos] = useState<PromoCodeItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
 
@@ -71,9 +71,14 @@ export const PromosView: React.FC<PromosViewProps> = ({
   const [isActive, setIsActive] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  // Redemptions modal state
+  // Redemptions modal state (with pagination & search)
   const [redemptionPromo, setRedemptionPromo] = useState<PromoCodeItem | null>(null);
   const [redemptions, setRedemptions] = useState<PromoRedemptionItem[]>([]);
+  const [redemptionsPage, setRedemptionsPage] = useState(1);
+  const [redemptionsTotalPages, setRedemptionsTotalPages] = useState(1);
+  const [redemptionsTotal, setRedemptionsTotal] = useState(0);
+  const [redemptionsSearchInput, setRedemptionsSearchInput] = useState('');
+  const [redemptionsAppliedSearch, setRedemptionsAppliedSearch] = useState('');
   const [loadingRedemptions, setLoadingRedemptions] = useState(false);
 
   const canWrite = hasAdminPermission(currentAdmin, 'economy:write');
@@ -83,7 +88,7 @@ export const PromosView: React.FC<PromosViewProps> = ({
     try {
       const res = await ApiService.listPromos({
         page,
-        limit: 20,
+        limit,
         search: appliedSearch || undefined,
         status_filter: statusFilter,
       });
@@ -99,7 +104,7 @@ export const PromosView: React.FC<PromosViewProps> = ({
 
   useEffect(() => {
     fetchPromos();
-  }, [page, appliedSearch, statusFilter]);
+  }, [page, limit, appliedSearch, statusFilter]);
 
   const openCreateModal = () => {
     setEditingPromo(null);
@@ -208,19 +213,39 @@ export const PromosView: React.FC<PromosViewProps> = ({
     });
   };
 
-  const handleOpenRedemptions = async (p: PromoCodeItem) => {
-    setRedemptionPromo(p);
-    setRedemptions([]);
+  const fetchRedemptions = async (promo: PromoCodeItem, targetPage: number, searchVal: string) => {
     setLoadingRedemptions(true);
     try {
-      const res = await ApiService.getPromoRedemptions(p._id, 60);
+      const res = await ApiService.getPromoRedemptions(promo._id, {
+        page: targetPage,
+        limit: 15,
+        search: searchVal || undefined,
+      });
       setRedemptions(res.items || []);
+      setRedemptionsTotal(res.total || 0);
+      setRedemptionsTotalPages(res.total_pages || 1);
     } catch (err: any) {
       onNotify(err.message, 'error');
     } finally {
       setLoadingRedemptions(false);
     }
   };
+
+  const handleOpenRedemptions = async (p: PromoCodeItem) => {
+    setRedemptionPromo(p);
+    setRedemptions([]);
+    setRedemptionsPage(1);
+    setRedemptionsTotal(0);
+    setRedemptionsTotalPages(1);
+    setRedemptionsSearchInput('');
+    setRedemptionsAppliedSearch('');
+    await fetchRedemptions(p, 1, '');
+  };
+
+  useEffect(() => {
+    if (!redemptionPromo) return;
+    fetchRedemptions(redemptionPromo, redemptionsPage, redemptionsAppliedSearch);
+  }, [redemptionsPage, redemptionsAppliedSearch]);
 
   const handleCopy = async (val: string) => {
     try {
@@ -457,35 +482,19 @@ export const PromosView: React.FC<PromosViewProps> = ({
           </tbody>
         </table>
 
-        {totalPages > 1 && (
-          <div className="pagination">
-            <span>
-              {lang === 'fa'
-                ? `صفحه ${formatNumber(page, lang)} از ${formatNumber(totalPages, lang)}`
-                : `Page ${page} of ${totalPages}`}
-            </span>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => p - 1)}
-              >
-                {lang === 'fa' ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
-                <span>{lang === 'fa' ? 'قبلی' : 'Prev'}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                <span>{lang === 'fa' ? 'بعدی' : 'Next'}</span>
-                {lang === 'fa' ? <ChevronLeft size={14} /> : <ChevronRight size={14} />}
-              </button>
-            </div>
-          </div>
-        )}
+        <Pagination
+          page={page}
+          totalPages={totalPages}
+          total={total}
+          limit={limit}
+          onPageChange={setPage}
+          onLimitChange={(nextLimit) => {
+            setLimit(nextLimit);
+            setPage(1);
+          }}
+          lang={lang}
+          alwaysShowWhenTotalPositive
+        />
       </div>
 
       {/* Create / Edit Promo Modal */}
@@ -645,11 +654,47 @@ export const PromosView: React.FC<PromosViewProps> = ({
               </button>
             </div>
             <div className="modal-body">
+              <div className="toolbar" style={{ marginBottom: 12 }}>
+                <form
+                  className="search-box"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    setRedemptionsPage(1);
+                    setRedemptionsAppliedSearch(redemptionsSearchInput.trim());
+                  }}
+                >
+                  <Search size={14} className="search-icon" />
+                  <input
+                    type="text"
+                    className="input-field"
+                    value={redemptionsSearchInput}
+                    onChange={(e) => setRedemptionsSearchInput(e.target.value)}
+                    placeholder={lang === 'fa' ? 'جستجوی بازیکن یا شناسه...' : 'Search player or ID...'}
+                  />
+                  {(redemptionsSearchInput || redemptionsAppliedSearch) && (
+                    <button
+                      type="button"
+                      className="search-clear"
+                      onClick={() => {
+                        setRedemptionsSearchInput('');
+                        setRedemptionsAppliedSearch('');
+                        setRedemptionsPage(1);
+                      }}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </form>
+                <span className="mono text-muted" style={{ fontSize: 12 }}>
+                  {formatNumber(redemptionsTotal, lang)} {lang === 'fa' ? 'مورد' : 'total'}
+                </span>
+              </div>
+
               {loadingRedemptions ? (
                 <div className="skeleton" style={{ height: 60 }} />
               ) : redemptions.length === 0 ? (
                 <div className="empty-state" style={{ padding: '24px 12px' }}>
-                  <span>{lang === 'fa' ? 'هنوز هیچ بازیکنی از این کد استفاده نکرده است.' : 'No redemptions recorded yet.'}</span>
+                  <span>{lang === 'fa' ? 'موردی یافت نشد.' : 'No redemptions recorded yet.'}</span>
                 </div>
               ) : (
                 <div className="table-wrap">
@@ -687,6 +732,13 @@ export const PromosView: React.FC<PromosViewProps> = ({
                       ))}
                     </tbody>
                   </table>
+                  <Pagination
+                    page={redemptionsPage}
+                    totalPages={redemptionsTotalPages}
+                    total={redemptionsTotal}
+                    onPageChange={setRedemptionsPage}
+                    lang={lang}
+                  />
                 </div>
               )}
             </div>

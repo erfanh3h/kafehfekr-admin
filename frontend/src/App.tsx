@@ -52,6 +52,7 @@ export const App: React.FC = () => {
     return saved === 'light' ? 'light' : 'dark';
   });
   const [activeTab, setActiveTab] = useState<NavTab>('dashboard');
+  const [usersInitialFilter, setUsersInitialFilter] = useState<'all' | 'real' | 'bot' | 'banned' | 'locked'>('all');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [currentAdmin, setCurrentAdmin] = useState<AdminUser | null>(null);
@@ -253,6 +254,7 @@ export const App: React.FC = () => {
       <Sidebar
         activeTab={activeTab}
         onTabChange={(tab) => {
+          if (tab === 'users') setUsersInitialFilter('all');
           setActiveTab(tab);
           if (tab === 'dashboard') fetchStats();
         }}
@@ -287,7 +289,14 @@ export const App: React.FC = () => {
               currentAdmin={currentAdmin}
               onRefresh={fetchStats}
               onOpenBulkCoins={() => setShowBulkCoinsModal(true)}
-              onNavigateTab={(tab) => setActiveTab(tab)}
+              onNavigateTab={(tab, userFilter) => {
+                if (tab === 'users' && userFilter) {
+                  setUsersInitialFilter(userFilter);
+                } else if (tab === 'users') {
+                  setUsersInitialFilter('all');
+                }
+                setActiveTab(tab);
+              }}
               onInspectUserById={(uid) => setInspectedUserId(uid)}
               onConfirm={setConfirmDialog}
               onNotify={addToast}
@@ -299,6 +308,7 @@ export const App: React.FC = () => {
             <UsersView
               key={`users-${refreshTick}`}
               currentAdmin={currentAdmin}
+              initialFilter={usersInitialFilter}
               onOpenDetails={(u, tab = 'overview') => {
                 setInspectedUserTab(tab);
                 setInspectedUserId(u._id);
@@ -432,6 +442,7 @@ export const App: React.FC = () => {
         initialTab={inspectedUserTab}
         currentAdmin={currentAdmin}
         onClose={() => setInspectedUserId(null)}
+        onOpenGameDetails={(gid) => setInspectedGameId(gid)}
         onSuccess={() => {
           fetchStats();
           setRefreshTick((t) => t + 1);

@@ -235,6 +235,8 @@ class AdminBackendUnitTests(unittest.TestCase):
             "/admin/users/bulk-reset-locks",
             "/admin/users/{user_id}/force-logout",
             "/admin/config/maintenance",
+            "/admin/clans/{clan_id}/members",
+            "/admin/clans/{clan_id}/challenges",
             "/admin/clans/{clan_id}/members/{user_id}",
             "/admin/notifications/send",
             "/admin/notifications/history",
@@ -244,6 +246,7 @@ class AdminBackendUnitTests(unittest.TestCase):
             "/admin/questions",
             "/admin/questions/categories",
             "/admin/questions/bulk-import",
+            "/admin/questions/bulk-delete",
             "/admin/questions/{question_id}",
             "/admin/promos",
             "/admin/promos/{promo_id}",
@@ -301,6 +304,51 @@ class AdminBackendUnitTests(unittest.TestCase):
         self.assertIn("http://server:5001", server_candidates)
         self.assertIn("http://kafehfekr_server:5001", server_candidates)
         self.assertIn("http://127.0.0.1:5001", server_candidates)
+
+    def test_pagination_helpers_and_backups_pagination(self):
+        from services.admin_service import (
+            _paginate_params,
+            _pagination_meta,
+            list_system_backups_paginated,
+        )
+
+        self.assertEqual(_paginate_params(0, 500, max_limit=50), (1, 50, 0))
+        self.assertEqual(_paginate_params(3, 20, max_limit=100), (3, 20, 40))
+        self.assertEqual(
+            _pagination_meta(45, 2, 20),
+            {"total": 45, "page": 2, "limit": 20, "total_pages": 3},
+        )
+        self.assertEqual(
+            _pagination_meta(0, 1, 20),
+            {"total": 0, "page": 1, "limit": 20, "total_pages": 1},
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            old_env = os.environ.get("BACKUP_DIR")
+            os.environ["BACKUP_DIR"] = tmpdir
+            try:
+                for i in range(5):
+                    snap = os.path.join(tmpdir, f"backup_2026120{i}_100000")
+                    os.makedirs(snap, exist_ok=True)
+                    with open(os.path.join(snap, "users.bson"), "wb") as f:
+                        f.write(b"a" * 100)
+
+                page1 = list_system_backups_paginated(page=1, limit=2)
+                self.assertEqual(page1["total"], 5)
+                self.assertEqual(page1["total_pages"], 3)
+                self.assertEqual(len(page1["backups"]), 2)
+
+                page3 = list_system_backups_paginated(page=3, limit=2)
+                self.assertEqual(len(page3["backups"]), 1)
+
+                filtered = list_system_backups_paginated(page=1, limit=10, search="20261203")
+                self.assertEqual(filtered["total"], 1)
+                self.assertEqual(filtered["backups"][0]["filename"], "backup_20261203_100000")
+            finally:
+                if old_env is None:
+                    os.environ.pop("BACKUP_DIR", None)
+                else:
+                    os.environ["BACKUP_DIR"] = old_env
 
 
 if __name__ == "__main__":

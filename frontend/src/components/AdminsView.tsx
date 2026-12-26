@@ -7,10 +7,12 @@ import {
   Edit3,
   ShieldCheck,
   X,
+  Search,
 } from 'lucide-react';
 import { ApiService } from '../services/api';
 import { AdminRole, AdminUser, ConfirmDialogOptions, LangCode } from '../types';
 import { formatDateTime } from '../utils/adminUtils';
+import { Pagination } from './Pagination';
 
 interface AdminsViewProps {
   currentAdmin: AdminUser | null;
@@ -64,6 +66,13 @@ export const AdminsView: React.FC<AdminsViewProps> = ({
 }) => {
   const [admins, setAdmins] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(10);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [searchInput, setSearchInput] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState('all');
 
   // Create Modal
   const [showCreate, setShowCreate] = useState(false);
@@ -84,8 +93,16 @@ export const AdminsView: React.FC<AdminsViewProps> = ({
   const fetchAdmins = async () => {
     setLoading(true);
     try {
-      const res = await ApiService.listAdmins();
-      setAdmins(res.admins || []);
+      const res = await ApiService.listAdmins({
+        page,
+        limit,
+        search: appliedSearch || undefined,
+        role: roleFilter !== 'all' ? roleFilter : undefined,
+      });
+      const list = res.items || res.admins || [];
+      setAdmins(list);
+      setTotal(res.total ?? list.length);
+      setTotalPages(res.total_pages ?? 1);
     } catch (err: any) {
       onNotify(err.message, 'error');
     } finally {
@@ -95,7 +112,7 @@ export const AdminsView: React.FC<AdminsViewProps> = ({
 
   useEffect(() => {
     fetchAdmins();
-  }, []);
+  }, [page, limit, appliedSearch, roleFilter]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -201,6 +218,63 @@ export const AdminsView: React.FC<AdminsViewProps> = ({
         </div>
       </div>
 
+      <div className="toolbar">
+        <form
+          className="search-box"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setPage(1);
+            setAppliedSearch(searchInput.trim());
+          }}
+        >
+          <Search size={15} className="search-icon" />
+          <input
+            type="text"
+            className="input-field"
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
+            placeholder={lang === 'fa' ? 'جستجوی نام کاربری یا نام مدیر...' : 'Search staff username or name...'}
+          />
+          {(searchInput || appliedSearch) && (
+            <button
+              type="button"
+              className="search-clear"
+              onClick={() => {
+                setSearchInput('');
+                setAppliedSearch('');
+                setPage(1);
+              }}
+            >
+              <X size={14} />
+            </button>
+          )}
+        </form>
+
+        <div className="segmented">
+          {(
+            [
+              ['all', 'همه نقش‌ها', 'All'],
+              ['superadmin', 'مدیر کل', 'Superadmin'],
+              ['admin', 'مدیر', 'Admin'],
+              ['moderator', 'ناظر', 'Moderator'],
+              ['support', 'پشتیبان', 'Support'],
+            ] as const
+          ).map(([val, fa, en]) => (
+            <button
+              key={val}
+              type="button"
+              className={`segmented-btn ${roleFilter === val ? 'active' : ''}`}
+              onClick={() => {
+                setRoleFilter(val);
+                setPage(1);
+              }}
+            >
+              {lang === 'fa' ? fa : en}
+            </button>
+          ))}
+        </div>
+      </div>
+
       {/* Staff Table */}
       <div className="table-wrap" style={{ marginBottom: 20 }}>
         <table className="data-table">
@@ -283,6 +357,21 @@ export const AdminsView: React.FC<AdminsViewProps> = ({
             )}
           </tbody>
         </table>
+
+        <Pagination
+          page={page}
+          totalPages={totalPages}
+          total={total}
+          limit={limit}
+          onPageChange={setPage}
+          onLimitChange={(nextLimit) => {
+            setLimit(nextLimit);
+            setPage(1);
+          }}
+          limitOptions={[10, 20, 50]}
+          lang={lang}
+          alwaysShowWhenTotalPositive
+        />
       </div>
 
       {/* RBAC Matrix Reference */}

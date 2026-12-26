@@ -7,8 +7,6 @@ import {
   CheckCircle,
   Trash2,
   RefreshCw,
-  ChevronRight,
-  ChevronLeft,
   X,
   Download,
   LockOpen,
@@ -17,13 +15,16 @@ import {
   Send,
   LogOut,
   Clock,
+  ArrowUpDown,
 } from 'lucide-react';
 import { ApiService } from '../services/api';
 import { AdminUser, ConfirmDialogOptions, LangCode, UserItem } from '../types';
 import { buildCsvContent, formatDateTime, formatNumber, hasAdminPermission } from '../utils/adminUtils';
+import { Pagination } from './Pagination';
 
 interface UsersViewProps {
   currentAdmin: AdminUser | null;
+  initialFilter?: 'all' | 'real' | 'bot' | 'banned' | 'locked';
   onOpenDetails: (user: UserItem, initialTab?: 'overview' | 'games' | 'purchases' | 'edit' | 'notify') => void;
   onOpenAdjustCurrency: (user: UserItem) => void;
   onConfirm: (opts: ConfirmDialogOptions) => void;
@@ -33,6 +34,7 @@ interface UsersViewProps {
 
 export const UsersView: React.FC<UsersViewProps> = ({
   currentAdmin,
+  initialFilter = 'all',
   onOpenDetails,
   onOpenAdjustCurrency,
   onConfirm,
@@ -42,13 +44,15 @@ export const UsersView: React.FC<UsersViewProps> = ({
   const [users, setUsers] = useState<UserItem[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
 
   const [searchInput, setSearchInput] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
-  const [filterType, setFilterType] = useState<'all' | 'real' | 'bot' | 'banned' | 'locked'>('all');
+  const [filterType, setFilterType] = useState<'all' | 'real' | 'bot' | 'banned' | 'locked'>(initialFilter);
   const [sortBy, setSortBy] = useState('join_date');
+  const [sortOrder, setSortOrder] = useState<-1 | 1>(-1);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   // Temporary / Permanent Ban modal state
@@ -63,24 +67,28 @@ export const UsersView: React.FC<UsersViewProps> = ({
 
   const fetchUsers = async (overrides?: {
     page?: number;
+    limit?: number;
     search?: string;
     filter_type?: 'all' | 'real' | 'bot' | 'banned' | 'locked';
     sort_by?: string;
+    sort_order?: -1 | 1;
   }) => {
     const reqPage = overrides?.page ?? page;
+    const reqLimit = overrides?.limit ?? limit;
     const reqSearch = overrides?.search !== undefined ? overrides.search : appliedSearch;
     const reqFilter = overrides?.filter_type ?? filterType;
     const reqSort = overrides?.sort_by ?? sortBy;
+    const reqOrder = overrides?.sort_order ?? sortOrder;
 
     setLoading(true);
     try {
       const res = await ApiService.listUsers({
         page: reqPage,
-        limit: 20,
+        limit: reqLimit,
         search: reqSearch || undefined,
         filter_type: reqFilter,
         sort_by: reqSort,
-        sort_order: -1,
+        sort_order: reqOrder,
       });
       setUsers(res.items || []);
       setTotal(res.total || 0);
@@ -94,8 +102,13 @@ export const UsersView: React.FC<UsersViewProps> = ({
   };
 
   useEffect(() => {
+    setFilterType(initialFilter);
+    setPage(1);
+  }, [initialFilter]);
+
+  useEffect(() => {
     fetchUsers();
-  }, [page, filterType, sortBy, appliedSearch]);
+  }, [page, limit, filterType, sortBy, sortOrder, appliedSearch]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -389,12 +402,30 @@ export const UsersView: React.FC<UsersViewProps> = ({
             }}
             aria-label={lang === 'fa' ? 'مرتب‌سازی' : 'Sort players'}
           >
-            <option value="join_date">{lang === 'fa' ? 'جدیدترین عضویت' : 'Newest Joined'}</option>
-            <option value="score">{lang === 'fa' ? 'بیشترین امتیاز' : 'Highest Score'}</option>
-            <option value="coin">{lang === 'fa' ? 'بیشترین سکه' : 'Highest Coins'}</option>
-            <option value="xp">{lang === 'fa' ? 'بیشترین XP' : 'Highest XP'}</option>
+            <option value="join_date">{lang === 'fa' ? 'تاریخ عضویت' : 'Join Date'}</option>
+            <option value="score">{lang === 'fa' ? 'امتیاز' : 'Score'}</option>
+            <option value="coin">{lang === 'fa' ? 'سکه' : 'Coins'}</option>
+            <option value="xp">{lang === 'fa' ? 'XP' : 'XP'}</option>
             <option value="last_time_played">{lang === 'fa' ? 'آخرین فعالیت' : 'Last Active'}</option>
+            <option value="username">{lang === 'fa' ? 'نام کاربری' : 'Username'}</option>
           </select>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              setSortOrder((prev) => (prev === -1 ? 1 : -1));
+              setPage(1);
+            }}
+            title={
+              sortOrder === -1
+                ? lang === 'fa' ? 'نزولی (بیشترین/جدیدترین)' : 'Descending'
+                : lang === 'fa' ? 'صعودی (کمترین/قدیمی‌ترین)' : 'Ascending'
+            }
+          >
+            <ArrowUpDown size={14} />
+            <span>{sortOrder === -1 ? (lang === 'fa' ? 'نزولی' : 'Desc') : lang === 'fa' ? 'صعودی' : 'Asc'}</span>
+          </button>
         </div>
       </div>
 
@@ -636,35 +667,19 @@ export const UsersView: React.FC<UsersViewProps> = ({
           </tbody>
         </table>
 
-        {totalPages > 1 && (
-          <div className="pagination">
-            <span>
-              {lang === 'fa'
-                ? `صفحه ${formatNumber(page, lang)} از ${formatNumber(totalPages, lang)} (کل: ${formatNumber(total, lang)})`
-                : `Page ${page} of ${totalPages} (${total} total)`}
-            </span>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => p - 1)}
-              >
-                {lang === 'fa' ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
-                <span>{lang === 'fa' ? 'قبلی' : 'Prev'}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                <span>{lang === 'fa' ? 'بعدی' : 'Next'}</span>
-                {lang === 'fa' ? <ChevronLeft size={14} /> : <ChevronRight size={14} />}
-              </button>
-            </div>
-          </div>
-        )}
+        <Pagination
+          page={page}
+          totalPages={totalPages}
+          total={total}
+          limit={limit}
+          onPageChange={setPage}
+          onLimitChange={(nextLimit) => {
+            setLimit(nextLimit);
+            setPage(1);
+          }}
+          lang={lang}
+          alwaysShowWhenTotalPositive
+        />
       </div>
 
       {/* Ban Modal (Temporary / Permanent) */}

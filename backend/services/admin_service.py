@@ -70,6 +70,54 @@ def generate_notice_id(prefix: str = "ntf_") -> str:
     return prefix + "".join(secrets.choice(alphabet) for _ in range(10))
 
 
+_PRODUCT_COIN_AMOUNTS: Dict[str, int] = {
+    "1": 50,
+    "2": 160,
+    "3": 330,
+    "4": 525,
+    "5": 1100,
+    "6": 1700,
+}
+
+
+def _paginate_params(page: int = 1, limit: int = 20, max_limit: int = 100) -> Tuple[int, int, int]:
+    safe_page = max(1, int(page or 1))
+    safe_limit = max(1, min(int(limit or 20), max_limit))
+    skip = (safe_page - 1) * safe_limit
+    return safe_page, safe_limit, skip
+
+
+def _pagination_meta(total: int, page: int, limit: int) -> dict:
+    return {
+        "total": total,
+        "page": page,
+        "limit": limit,
+        "total_pages": max(1, (total + limit - 1) // limit),
+    }
+
+
+def _find_user_ids_by_query(search_term: str, max_results: int = 50) -> List[str]:
+    """Finds matching user IDs by username, phone, or _id substring for cross-collection search."""
+    clean = str(search_term or "").strip()
+    if not clean:
+        return []
+    esc = _escape_regex(clean)
+    try:
+        cursor = db.users.find(
+            {
+                "$or": [
+                    {"_id": {"$regex": esc, "$options": "i"}},
+                    {"username": {"$regex": esc, "$options": "i"}},
+                    {"phone": {"$regex": esc, "$options": "i"}},
+                ]
+            },
+            {"_id": 1},
+        ).limit(max_results)
+        return [str(u["_id"]) for u in cursor if u.get("_id")]
+    except Exception:
+        return []
+
+
 def _resolve_usernames(user_ids: List[str]) -> Dict[str, str]:
     """Batch-resolves user IDs to display usernames to avoid N+1 DB lookups."""
     unique_ids = list({str(uid) for uid in user_ids if uid})
@@ -221,6 +269,20 @@ def change_admin_password(admin_id: str, old_password: str, new_password: str) -
 
 def list_admins() -> list:
     return db.admin_manager.list_admins()
+
+
+def list_admins_paginated(
+    page: int = 1,
+    limit: int = 20,
+    search: Optional[str] = None,
+    role: Optional[str] = None,
+) -> dict:
+    return db.admin_manager.list_admins_paginated(
+        page=page,
+        limit=limit,
+        search=search,
+        role=role,
+    )
 
 
 def create_admin(creator_id: str, data: dict) -> dict:
@@ -530,18 +592,14 @@ def list_users(
     direction = -1 if sort_order == -1 else 1
 
     total = db.users.count_documents(query)
-    safe_limit = max(1, min(limit, 100))
-    skip = max(0, (page - 1) * safe_limit)
+    safe_page, safe_limit, skip = _paginate_params(page, limit, max_limit=100)
 
     cursor = db.users.find(query).sort([(field, direction)]).skip(skip).limit(safe_limit)
     users = [_clean_doc(u) for u in cursor]
 
     return {
         "items": users,
-        "total": total,
-        "page": page,
-        "limit": safe_limit,
-        "total_pages": max(1, (total + safe_limit - 1) // safe_limit),
+        **_pagination_meta(total, safe_page, safe_limit),
     }
 
 
@@ -995,9 +1053,45 @@ def _attach_player_names(games: List[dict]) -> List[dict]:
     return enriched
 
 
-def list_live_games() -> list:
-    cursor = db.game_play_history.find({"is_finished": False}).sort([("start_date", -1)]).limit(100)
-    return _attach_player_names(list(cursor))
+def list_live_games(
+    page: int = 1,
+    limit: int = 20,
+    game_score_type: Optional[str] = None,
+    game_type: Optional[str] = None,
+    search: Optional[str] = None,
+) -> dict:
+    query: dict = {"is_finished": False}
+    if game_type and str(game_type).strip():
+        query["game_types"] = str(game_type).strip()
+    if game_score_type and str(game_score_type).strip():
+        query["game_score_type"] = {"$regex": _escape_regex(game_score_type), "$options": "i"}
+    if search and str(search).strip():
+        clean_s = str(search).strip()
+        esc = _escape_regex(clean_s)
+        matched_uids = _find_user_ids_by_query(clean_s)
+        ors: List[dict] = [
+            {"_id": {"$regex": esc, "$options": "i"}},
+            {"user_ids": {"$regex": esc, "$options": "i"}},
+            {"user1_id": {"$regex": esc, "$options": "i"}},
+            {"user2_id": {"$regex": esc, "$options": "i"}},
+        ]
+        if matched_uids:
+            ors.extend([
+                {"user_ids": {"$in": matched_uids}},
+                {"user1_id": {"$in": matched_uids}},
+                {"user2_id": {"$in": matched_uids}},
+            ])
+        query["$or"] = ors
+
+    total = db.game_play_history.count_documents(query)
+    safe_page, safe_limit, skip = _paginate_params(page, limit, max_limit=100)
+    cursor = db.game_play_history.find(query).sort([("start_date", -1)]).skip(skip).limit(safe_limit)
+    games = _attach_player_names(list(cursor))
+    return {
+        "games": games,
+        "items": games,
+        **_pagination_meta(total, safe_page, safe_limit),
+    }
 
 
 def list_game_history(
@@ -1006,34 +1100,51 @@ def list_game_history(
     game_type: Optional[str] = None,
     game_score_type: Optional[str] = None,
     user_id: Optional[str] = None,
+    search: Optional[str] = None,
 ) -> dict:
-    query: dict = {"is_finished": True}
+    conditions: List[dict] = [{"is_finished": True}]
 
-    if game_type:
-        query["game_types"] = game_type
+    if game_type and str(game_type).strip():
+        conditions.append({"game_types": str(game_type).strip()})
     if game_score_type and str(game_score_type).strip():
-        query["game_score_type"] = {"$regex": _escape_regex(game_score_type), "$options": "i"}
+        conditions.append({"game_score_type": {"$regex": _escape_regex(game_score_type), "$options": "i"}})
     if user_id and str(user_id).strip():
         uid = str(user_id).strip()
-        query["$or"] = [
-            {"user_ids": uid},
-            {"user1_id": uid},
-            {"user2_id": uid},
+        conditions.append({
+            "$or": [
+                {"user_ids": uid},
+                {"user1_id": uid},
+                {"user2_id": uid},
+            ]
+        })
+    if search and str(search).strip():
+        clean_s = str(search).strip()
+        esc = _escape_regex(clean_s)
+        matched_uids = _find_user_ids_by_query(clean_s)
+        ors: List[dict] = [
+            {"_id": {"$regex": esc, "$options": "i"}},
+            {"user_ids": {"$regex": esc, "$options": "i"}},
+            {"user1_id": {"$regex": esc, "$options": "i"}},
+            {"user2_id": {"$regex": esc, "$options": "i"}},
         ]
+        if matched_uids:
+            ors.extend([
+                {"user_ids": {"$in": matched_uids}},
+                {"user1_id": {"$in": matched_uids}},
+                {"user2_id": {"$in": matched_uids}},
+            ])
+        conditions.append({"$or": ors})
 
+    query = conditions[0] if len(conditions) == 1 else {"$and": conditions}
     total = db.game_play_history.count_documents(query)
-    safe_limit = max(1, min(limit, 100))
-    skip = max(0, (page - 1) * safe_limit)
+    safe_page, safe_limit, skip = _paginate_params(page, limit, max_limit=100)
 
     cursor = db.game_play_history.find(query).sort([("start_date", -1)]).skip(skip).limit(safe_limit)
     games = _attach_player_names(list(cursor))
 
     return {
         "items": games,
-        "total": total,
-        "page": page,
-        "limit": safe_limit,
-        "total_pages": max(1, (total + safe_limit - 1) // safe_limit),
+        **_pagination_meta(total, safe_page, safe_limit),
     }
 
 
@@ -1201,18 +1312,38 @@ def list_purchases(
     market_type: Optional[str] = None,
     product_id: Optional[str] = None,
     user_id: Optional[str] = None,
+    search: Optional[str] = None,
 ) -> dict:
-    query: dict = {}
+    conditions: List[dict] = []
     if market_type and str(market_type).strip():
-        query["market_type"] = {"$regex": _escape_regex(market_type), "$options": "i"}
+        conditions.append({"market_type": {"$regex": _escape_regex(market_type), "$options": "i"}})
     if product_id and str(product_id).strip():
-        query["product_id"] = str(product_id).strip()
+        conditions.append({"product_id": str(product_id).strip()})
     if user_id and str(user_id).strip():
-        query["user_id"] = str(user_id).strip()
+        conditions.append({"user_id": str(user_id).strip()})
+    if search and str(search).strip():
+        clean_s = str(search).strip()
+        esc = _escape_regex(clean_s)
+        matched_uids = _find_user_ids_by_query(clean_s)
+        ors: List[dict] = [
+            {"_id": {"$regex": esc, "$options": "i"}},
+            {"user_id": {"$regex": esc, "$options": "i"}},
+            {"token": {"$regex": esc, "$options": "i"}},
+            {"product_id": {"$regex": esc, "$options": "i"}},
+        ]
+        if matched_uids:
+            ors.append({"user_id": {"$in": matched_uids}})
+        conditions.append({"$or": ors})
+
+    if len(conditions) == 0:
+        query: dict = {}
+    elif len(conditions) == 1:
+        query = conditions[0]
+    else:
+        query = {"$and": conditions}
 
     total = db.purchases.count_documents(query)
-    safe_limit = max(1, min(limit, 100))
-    skip = max(0, (page - 1) * safe_limit)
+    safe_page, safe_limit, skip = _paginate_params(page, limit, max_limit=100)
 
     cursor = db.purchases.find(query).sort([("date", -1)]).skip(skip).limit(safe_limit)
     raw_items = list(cursor)
@@ -1222,14 +1353,12 @@ def list_purchases(
         doc = _clean_doc(p)
         uid = str(p.get("user_id") or "")
         doc["username"] = name_map.get(uid, uid)
+        doc["coin_amount"] = _PRODUCT_COIN_AMOUNTS.get(str(p.get("product_id") or ""), 0)
         items.append(doc)
 
     return {
         "items": items,
-        "total": total,
-        "page": page,
-        "limit": safe_limit,
-        "total_pages": max(1, (total + safe_limit - 1) // safe_limit),
+        **_pagination_meta(total, safe_page, safe_limit),
     }
 
 
@@ -1237,7 +1366,13 @@ def list_purchases(
 # Clans Management
 # -------------------------------------------------------------
 
-def list_clans(page: int = 1, limit: int = 20, search: Optional[str] = None) -> dict:
+def list_clans(
+    page: int = 1,
+    limit: int = 20,
+    search: Optional[str] = None,
+    sort_by: str = "clan_score",
+    sort_order: int = -1,
+) -> dict:
     query: dict = {}
     if search and str(search).strip():
         escaped = _escape_regex(search)
@@ -1247,11 +1382,18 @@ def list_clans(page: int = 1, limit: int = 20, search: Optional[str] = None) -> 
             {"_id": {"$regex": escaped, "$options": "i"}},
         ]
 
-    total = db.clans.count_documents(query)
-    safe_limit = max(1, min(limit, 100))
-    skip = max(0, (page - 1) * safe_limit)
+    valid_sort_fields = ["clan_score", "clan_level", "member_count", "created_at", "name"]
+    field = sort_by if sort_by in valid_sort_fields else "clan_score"
+    direction = 1 if sort_order == 1 else -1
 
-    cursor = db.clans.find(query).sort([("clan_score", -1), ("clan_level", -1)]).skip(skip).limit(safe_limit)
+    total = db.clans.count_documents(query)
+    safe_page, safe_limit, skip = _paginate_params(page, limit, max_limit=100)
+
+    sort_spec = [(field, direction)]
+    if field != "clan_level":
+        sort_spec.append(("clan_level", -1))
+
+    cursor = db.clans.find(query).sort(sort_spec).skip(skip).limit(safe_limit)
     raw_clans = list(cursor)
     owner_ids = [str(c.get("leader_id") or c.get("creator_id") or c.get("owner_id") or "") for c in raw_clans]
     owner_names = _resolve_usernames(owner_ids)
@@ -1268,10 +1410,71 @@ def list_clans(page: int = 1, limit: int = 20, search: Optional[str] = None) -> 
 
     return {
         "items": items,
-        "total": total,
-        "page": page,
-        "limit": safe_limit,
-        "total_pages": max(1, (total + safe_limit - 1) // safe_limit),
+        **_pagination_meta(total, safe_page, safe_limit),
+    }
+
+
+def list_clan_members(
+    clan_id: str,
+    page: int = 1,
+    limit: int = 20,
+    search: Optional[str] = None,
+) -> dict:
+    cid = str(clan_id)
+    clan = db.clans.find_one({"_id": cid}, {"_id": 1})
+    if not clan:
+        raise HTTPException(status_code=404, detail="کلن یافت نشد.")
+
+    query: dict = {"clan_id": cid}
+    if search and str(search).strip():
+        clean_s = str(search).strip()
+        esc = _escape_regex(clean_s)
+        matched_uids = _find_user_ids_by_query(clean_s)
+        ors: List[dict] = [
+            {"user_id": {"$regex": esc, "$options": "i"}},
+            {"username": {"$regex": esc, "$options": "i"}},
+            {"role": {"$regex": esc, "$options": "i"}},
+        ]
+        if matched_uids:
+            ors.append({"user_id": {"$in": matched_uids}})
+        query = {"$and": [{"clan_id": cid}, {"$or": ors}]}
+
+    total = db.clan_members.count_documents(query)
+    safe_page, safe_limit, skip = _paginate_params(page, limit, max_limit=100)
+    members = list(db.clan_members.find(query).sort([("joined_at", -1)]).skip(skip).limit(safe_limit))
+    name_map = _resolve_usernames([str(m.get("user_id") or "") for m in members])
+
+    cleaned_members = []
+    for m in members:
+        cm = _clean_doc(m)
+        uid = str(m.get("user_id") or "")
+        cm["username"] = m.get("username") or name_map.get(uid, uid)
+        cleaned_members.append(cm)
+
+    return {
+        "items": cleaned_members,
+        **_pagination_meta(total, safe_page, safe_limit),
+    }
+
+
+def list_clan_challenges(
+    clan_id: str,
+    page: int = 1,
+    limit: int = 20,
+) -> dict:
+    cid = str(clan_id)
+    clan = db.clans.find_one({"_id": cid}, {"_id": 1})
+    if not clan:
+        raise HTTPException(status_code=404, detail="کلن یافت نشد.")
+
+    query = {"clan_id": cid}
+    total = db.clan_challenges.count_documents(query)
+    safe_page, safe_limit, skip = _paginate_params(page, limit, max_limit=100)
+    challenges = list(db.clan_challenges.find(query).sort([("created_at", -1)]).skip(skip).limit(safe_limit))
+
+    return {
+        "items": [_clean_doc(c) for c in challenges],
+        **_pagination_meta(total, safe_page, safe_limit),
     }
 
 
@@ -1387,14 +1590,43 @@ def disband_clan(clan_id: str, admin_id: str = "") -> bool:
 # Reports & Moderation
 # -------------------------------------------------------------
 
-def list_reports(page: int = 1, limit: int = 20, status_filter: Optional[str] = None) -> dict:
-    query = {}
+def list_reports(
+    page: int = 1,
+    limit: int = 20,
+    status_filter: Optional[str] = None,
+    search: Optional[str] = None,
+) -> dict:
+    conditions: List[dict] = []
     if status_filter and status_filter != "all":
-        query["status"] = status_filter
+        conditions.append({"status": status_filter})
+    if search and str(search).strip():
+        clean_s = str(search).strip()
+        esc = _escape_regex(clean_s)
+        matched_uids = _find_user_ids_by_query(clean_s)
+        ors: List[dict] = [
+            {"_id": {"$regex": esc, "$options": "i"}},
+            {"reason": {"$regex": esc, "$options": "i"}},
+            {"details": {"$regex": esc, "$options": "i"}},
+            {"admin_notes": {"$regex": esc, "$options": "i"}},
+            {"reporter_id": {"$regex": esc, "$options": "i"}},
+            {"target_user_id": {"$regex": esc, "$options": "i"}},
+        ]
+        if matched_uids:
+            ors.extend([
+                {"reporter_id": {"$in": matched_uids}},
+                {"target_user_id": {"$in": matched_uids}},
+            ])
+        conditions.append({"$or": ors})
+
+    if len(conditions) == 0:
+        query: dict = {}
+    elif len(conditions) == 1:
+        query = conditions[0]
+    else:
+        query = {"$and": conditions}
 
     total = db.social_reports.count_documents(query)
-    safe_limit = max(1, min(limit, 100))
-    skip = max(0, (page - 1) * safe_limit)
+    safe_page, safe_limit, skip = _paginate_params(page, limit, max_limit=100)
 
     cursor = db.social_reports.find(query).sort([("created_at", -1)]).skip(skip).limit(safe_limit)
     raw_items = list(cursor)
@@ -1418,10 +1650,7 @@ def list_reports(page: int = 1, limit: int = 20, status_filter: Optional[str] = 
 
     return {
         "items": items,
-        "total": total,
-        "page": page,
-        "limit": safe_limit,
-        "total_pages": max(1, (total + safe_limit - 1) // safe_limit),
+        **_pagination_meta(total, safe_page, safe_limit),
     }
 
 
@@ -1554,9 +1783,38 @@ def send_admin_notification(
     return _clean_doc(broadcast_doc)
 
 
-def list_admin_notifications(limit: int = 30) -> list:
-    safe_limit = max(1, min(int(limit or 30), 100))
-    rows = list(db.admin_broadcasts.find({}).sort([("created_at", -1)]).limit(safe_limit))
+def list_admin_notifications(
+    page: int = 1,
+    limit: int = 20,
+    target_type: Optional[str] = None,
+    search: Optional[str] = None,
+) -> dict:
+    conditions: List[dict] = []
+    if target_type and target_type != "all" and target_type in ("user", "clan", "all_players"):
+        mapped = "all" if target_type == "all_players" else target_type
+        conditions.append({"target_type": mapped})
+    if search and str(search).strip():
+        esc = _escape_regex(search)
+        conditions.append({
+            "$or": [
+                {"title": {"$regex": esc, "$options": "i"}},
+                {"message": {"$regex": esc, "$options": "i"}},
+                {"target_label": {"$regex": esc, "$options": "i"}},
+                {"user_id": {"$regex": esc, "$options": "i"}},
+                {"clan_id": {"$regex": esc, "$options": "i"}},
+            ]
+        })
+
+    if len(conditions) == 0:
+        query: dict = {}
+    elif len(conditions) == 1:
+        query = conditions[0]
+    else:
+        query = {"$and": conditions}
+
+    total = db.admin_broadcasts.count_documents(query)
+    safe_page, safe_limit, skip = _paginate_params(page, limit, max_limit=100)
+    rows = list(db.admin_broadcasts.find(query).sort([("created_at", -1)]).skip(skip).limit(safe_limit))
     admin_map = _resolve_admin_usernames([str(r.get("admin_id") or "") for r in rows])
     items = []
     for r in rows:
@@ -1564,7 +1822,10 @@ def list_admin_notifications(limit: int = 30) -> list:
         aid = str(r.get("admin_id") or "system")
         doc["admin_username"] = admin_map.get(aid, aid)
         items.append(doc)
-    return items
+    return {
+        "items": items,
+        **_pagination_meta(total, safe_page, safe_limit),
+    }
 
 
 # -------------------------------------------------------------
@@ -1641,6 +1902,25 @@ def list_system_backups() -> list:
     return sorted(files, key=lambda x: x["modified"], reverse=True)
 
 
+def list_system_backups_paginated(
+    page: int = 1,
+    limit: int = 10,
+    search: Optional[str] = None,
+) -> dict:
+    all_files = list_system_backups()
+    if search and str(search).strip():
+        needle = str(search).strip().lower()
+        all_files = [f for f in all_files if needle in str(f.get("filename", "")).lower()]
+    total = len(all_files)
+    safe_page, safe_limit, skip = _paginate_params(page, limit, max_limit=100)
+    paged = all_files[skip : skip + safe_limit]
+    return {
+        "backups": paged,
+        "items": paged,
+        **_pagination_meta(total, safe_page, safe_limit),
+    }
+
+
 def create_backup_zip_bytes(filename: str) -> Tuple[bytes, str]:
     target_path = _safe_backup_path(filename)
     buf = io.BytesIO()
@@ -1674,36 +1954,75 @@ def delete_system_backup(filename: str, admin_id: str = "") -> dict:
 
 
 def list_audit_logs(
-    limit: int = 50,
+    page: int = 1,
+    limit: int = 30,
     action: Optional[str] = None,
     search: Optional[str] = None,
-) -> list:
-    safe_limit = max(1, min(int(limit or 50), 200))
-    query: dict = {}
+) -> dict:
+    safe_page, safe_limit, skip = _paginate_params(page, limit, max_limit=200)
+    conditions: List[dict] = []
     if action and str(action).strip() and action != "all":
-        query["action"] = str(action).strip()
+        conditions.append({"action": str(action).strip()})
 
-    # Fetch slightly more if searching inside nested details dict
-    fetch_limit = safe_limit * 3 if (search and str(search).strip()) else safe_limit
-    cursor = db.audit_logs.find(query).sort([("timestamp", -1)]).limit(fetch_limit)
+    needle = str(search or "").strip()
+    if needle:
+        esc = _escape_regex(needle)
+        matching_admin_ids: List[str] = []
+        try:
+            for a in db.admins_col.find(
+                {
+                    "$or": [
+                        {"username": {"$regex": esc, "$options": "i"}},
+                        {"full_name": {"$regex": esc, "$options": "i"}},
+                    ]
+                },
+                {"_id": 1},
+            ).limit(50):
+                matching_admin_ids.append(str(a["_id"]))
+        except Exception:
+            pass
+        ors: List[dict] = [
+            {"action": {"$regex": esc, "$options": "i"}},
+            {"admin_id": {"$regex": esc, "$options": "i"}},
+            {"details.user_id": {"$regex": esc, "$options": "i"}},
+            {"details.username": {"$regex": esc, "$options": "i"}},
+            {"details.game_id": {"$regex": esc, "$options": "i"}},
+            {"details.clan_id": {"$regex": esc, "$options": "i"}},
+            {"details.code": {"$regex": esc, "$options": "i"}},
+            {"details.reason": {"$regex": esc, "$options": "i"}},
+            {"details.target": {"$regex": esc, "$options": "i"}},
+            {"details.filename": {"$regex": esc, "$options": "i"}},
+            {"details.title": {"$regex": esc, "$options": "i"}},
+        ]
+        if matching_admin_ids:
+            ors.append({"admin_id": {"$in": matching_admin_ids}})
+        conditions.append({"$or": ors})
+
+    if len(conditions) == 0:
+        query: dict = {}
+    elif len(conditions) == 1:
+        query = conditions[0]
+    else:
+        query = {"$and": conditions}
+
+    total = db.audit_logs.count_documents(query)
+    cursor = db.audit_logs.find(query).sort([("timestamp", -1)]).skip(skip).limit(safe_limit)
     rows = list(cursor)
 
     admin_map = _resolve_admin_usernames([str(r.get("admin_id") or "") for r in rows])
 
-    needle = str(search or "").strip().lower()
     results = []
     for doc in rows:
         cleaned = _clean_doc(doc)
         aid = str(doc.get("admin_id") or "system")
         cleaned["admin_username"] = admin_map.get(aid, aid)
-        if needle:
-            haystack = f"{aid} {cleaned['admin_username']} {cleaned.get('action', '')} {cleaned.get('details', '')}".lower()
-            if needle not in haystack:
-                continue
         results.append(cleaned)
-        if len(results) >= safe_limit:
-            break
-    return results
+
+    return {
+        "logs": results,
+        "items": results,
+        **_pagination_meta(total, safe_page, safe_limit),
+    }
 
 
 def _log_admin_action(admin_id: str, action: str, details: dict):
@@ -2000,6 +2319,22 @@ def delete_question(question_doc_id: str, admin_id: str = "") -> dict:
     return {"status": "deleted", "id": str(existing["_id"])}
 
 
+def bulk_delete_questions(question_ids: List[str], admin_id: str = "") -> dict:
+    if not isinstance(question_ids, list) or len(question_ids) == 0:
+        raise HTTPException(status_code=400, detail="لیست سوالات انتخابی خالی است.")
+    deleted_count = 0
+    for qid in question_ids[:200]:
+        filt = _question_id_filter(str(qid))
+        res = db.questions.delete_one(filt)
+        if getattr(res, "deleted_count", 0) > 0:
+            deleted_count += int(res.deleted_count)
+    _log_admin_action(admin_id, "bulk_delete_questions", {
+        "requested_count": len(question_ids),
+        "deleted_count": deleted_count,
+    })
+    return {"deleted_count": deleted_count}
+
+
 def bulk_import_questions(items: List[dict], admin_id: str = "") -> dict:
     if not isinstance(items, list) or len(items) == 0:
         raise HTTPException(status_code=400, detail="لیست سوالات برای ورود گروهی خالی است.")
@@ -2201,13 +2536,30 @@ def delete_promo(promo_id: str, admin_id: str = "") -> dict:
     return {"status": "deleted", "promo_id": pid}
 
 
-def list_promo_redemptions(promo_id: str, limit: int = 50) -> dict:
+def list_promo_redemptions(
+    promo_id: str,
+    page: int = 1,
+    limit: int = 20,
+    search: Optional[str] = None,
+) -> dict:
     pid = str(promo_id)
     existing = db.promo_codes.find_one({"_id": pid})
     if not existing:
         raise HTTPException(status_code=404, detail="کد هدیه یافت نشد.")
-    safe_limit = max(1, min(int(limit or 50), 200))
-    rows = list(db.promo_redemptions.find({"promo_id": pid}).sort([("redeemed_at", -1)]).limit(safe_limit))
+
+    query: dict = {"promo_id": pid}
+    if search and str(search).strip():
+        clean_s = str(search).strip()
+        esc = _escape_regex(clean_s)
+        matched_uids = _find_user_ids_by_query(clean_s)
+        ors: List[dict] = [{"user_id": {"$regex": esc, "$options": "i"}}]
+        if matched_uids:
+            ors.append({"user_id": {"$in": matched_uids}})
+        query = {"$and": [{"promo_id": pid}, {"$or": ors}]}
+
+    total = db.promo_redemptions.count_documents(query)
+    safe_page, safe_limit, skip = _paginate_params(page, limit, max_limit=200)
+    rows = list(db.promo_redemptions.find(query).sort([("redeemed_at", -1)]).skip(skip).limit(safe_limit))
     name_map = _resolve_usernames([str(r.get("user_id") or "") for r in rows])
     items = []
     for r in rows:
@@ -2218,6 +2570,6 @@ def list_promo_redemptions(promo_id: str, limit: int = 50) -> dict:
     return {
         "promo": _clean_doc(existing),
         "items": items,
-        "total": db.promo_redemptions.count_documents({"promo_id": pid}),
+        **_pagination_meta(total, safe_page, safe_limit),
     }
 

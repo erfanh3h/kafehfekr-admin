@@ -8,6 +8,7 @@ import {
   ClanMemberItem,
   DashboardStats,
   GamePlayItem,
+  PaginatedResponse,
   PromoCodeItem,
   PromoRedemptionItem,
   PurchaseItem,
@@ -134,8 +135,19 @@ export class ApiService {
   }
 
   // ---------------- Admins Management ----------------
-  public static async listAdmins(): Promise<{ admins: AdminUser[] }> {
-    return this.request<{ admins: AdminUser[] }>('/admin/admins');
+  public static async listAdmins(params?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    role?: string;
+  }): Promise<{ admins: AdminUser[]; items?: AdminUser[]; total?: number; page?: number; limit?: number; total_pages?: number }> {
+    const q = new URLSearchParams();
+    if (params?.page) q.append('page', String(params.page));
+    if (params?.limit) q.append('limit', String(params.limit));
+    if (params?.search) q.append('search', params.search);
+    if (params?.role && params.role !== 'all') q.append('role', params.role);
+    const qs = q.toString();
+    return this.request(`/admin/admins${qs ? `?${qs}` : ''}`);
   }
 
   public static async createAdmin(
@@ -173,15 +185,17 @@ export class ApiService {
   }
 
   public static async getAuditLogs(params?: {
+    page?: number;
     limit?: number;
     action?: string;
     search?: string;
-  }): Promise<{ logs: AuditLogItem[] }> {
+  }): Promise<{ logs: AuditLogItem[]; items?: AuditLogItem[]; total: number; page: number; limit: number; total_pages: number }> {
     const q = new URLSearchParams();
-    q.append('limit', String(params?.limit || 80));
+    if (params?.page) q.append('page', String(params.page));
+    q.append('limit', String(params?.limit || 30));
     if (params?.action && params.action !== 'all') q.append('action', params.action);
     if (params?.search) q.append('search', params.search);
-    return this.request<{ logs: AuditLogItem[] }>(`/admin/audit-logs?${q.toString()}`);
+    return this.request(`/admin/audit-logs?${q.toString()}`);
   }
 
   // ---------------- Users ----------------
@@ -284,8 +298,21 @@ export class ApiService {
   }
 
   // ---------------- Games & Matches ----------------
-  public static async getLiveGames(): Promise<{ games: GamePlayItem[] }> {
-    return this.request<{ games: GamePlayItem[] }>('/admin/games/live');
+  public static async getLiveGames(params?: {
+    page?: number;
+    limit?: number;
+    game_score_type?: string;
+    game_type?: string;
+    search?: string;
+  }): Promise<{ games: GamePlayItem[]; items: GamePlayItem[]; total: number; page: number; limit: number; total_pages: number }> {
+    const q = new URLSearchParams();
+    if (params?.page) q.append('page', String(params.page));
+    if (params?.limit) q.append('limit', String(params.limit));
+    if (params?.game_score_type) q.append('game_score_type', params.game_score_type);
+    if (params?.game_type) q.append('game_type', params.game_type);
+    if (params?.search) q.append('search', params.search);
+    const qs = q.toString();
+    return this.request(`/admin/games/live${qs ? `?${qs}` : ''}`);
   }
 
   public static async getGameHistory(params: {
@@ -294,13 +321,15 @@ export class ApiService {
     game_type?: string;
     game_score_type?: string;
     user_id?: string;
-  }): Promise<{ items: GamePlayItem[]; total: number; page: number; limit: number; total_pages: number }> {
+    search?: string;
+  }): Promise<PaginatedResponse<GamePlayItem>> {
     const q = new URLSearchParams();
     if (params.page) q.append('page', params.page.toString());
     if (params.limit) q.append('limit', params.limit.toString());
     if (params.game_type) q.append('game_type', params.game_type);
     if (params.game_score_type) q.append('game_score_type', params.game_score_type);
     if (params.user_id) q.append('user_id', params.user_id);
+    if (params.search) q.append('search', params.search);
 
     return this.request(`/admin/games/history?${q.toString()}`);
   }
@@ -371,13 +400,15 @@ export class ApiService {
     market_type?: string;
     product_id?: string;
     user_id?: string;
-  }): Promise<{ items: PurchaseItem[]; total: number; page: number; limit: number; total_pages: number }> {
+    search?: string;
+  }): Promise<PaginatedResponse<PurchaseItem>> {
     const q = new URLSearchParams();
     if (params.page) q.append('page', params.page.toString());
     if (params.limit) q.append('limit', params.limit.toString());
     if (params.market_type) q.append('market_type', params.market_type);
     if (params.product_id) q.append('product_id', params.product_id);
     if (params.user_id) q.append('user_id', params.user_id);
+    if (params.search) q.append('search', params.search);
 
     return this.request(`/admin/purchases?${q.toString()}`);
   }
@@ -387,11 +418,15 @@ export class ApiService {
     page?: number;
     limit?: number;
     search?: string;
-  }): Promise<{ items: ClanItem[]; total: number; page: number; limit: number; total_pages: number }> {
+    sort_by?: string;
+    sort_order?: number;
+  }): Promise<PaginatedResponse<ClanItem>> {
     const q = new URLSearchParams();
     if (params.page) q.append('page', params.page.toString());
     if (params.limit) q.append('limit', params.limit.toString());
     if (params.search) q.append('search', params.search);
+    if (params.sort_by) q.append('sort_by', params.sort_by);
+    if (params.sort_order !== undefined) q.append('sort_order', String(params.sort_order));
 
     return this.request(`/admin/clans?${q.toString()}`);
   }
@@ -400,6 +435,29 @@ export class ApiService {
     clanId: string
   ): Promise<{ clan: ClanItem; members: ClanMemberItem[]; challenges: any[] }> {
     return this.request(`/admin/clans/${encodeURIComponent(clanId)}`);
+  }
+
+  public static async getClanMembers(
+    clanId: string,
+    params?: { page?: number; limit?: number; search?: string }
+  ): Promise<PaginatedResponse<ClanMemberItem>> {
+    const q = new URLSearchParams();
+    if (params?.page) q.append('page', String(params.page));
+    if (params?.limit) q.append('limit', String(params.limit));
+    if (params?.search) q.append('search', params.search);
+    const qs = q.toString();
+    return this.request(`/admin/clans/${encodeURIComponent(clanId)}/members${qs ? `?${qs}` : ''}`);
+  }
+
+  public static async getClanChallenges(
+    clanId: string,
+    params?: { page?: number; limit?: number }
+  ): Promise<PaginatedResponse<any>> {
+    const q = new URLSearchParams();
+    if (params?.page) q.append('page', String(params.page));
+    if (params?.limit) q.append('limit', String(params.limit));
+    const qs = q.toString();
+    return this.request(`/admin/clans/${encodeURIComponent(clanId)}/challenges${qs ? `?${qs}` : ''}`);
   }
 
   public static async updateClan(clanId: string, data: Partial<ClanItem>): Promise<ClanItem> {
@@ -427,11 +485,13 @@ export class ApiService {
     page?: number;
     limit?: number;
     status_filter?: string;
-  }): Promise<{ items: ReportItem[]; total: number; page: number; limit: number; total_pages: number }> {
+    search?: string;
+  }): Promise<PaginatedResponse<ReportItem>> {
     const q = new URLSearchParams();
     if (params.page) q.append('page', params.page.toString());
     if (params.limit) q.append('limit', params.limit.toString());
     if (params.status_filter) q.append('status_filter', params.status_filter);
+    if (params.search) q.append('search', params.search);
 
     return this.request(`/admin/reports?${q.toString()}`);
   }
@@ -457,10 +517,19 @@ export class ApiService {
     });
   }
 
-  public static async getNotificationHistory(
-    limit = 30
-  ): Promise<{ items: BroadcastNotificationItem[] }> {
-    return this.request(`/admin/notifications/history?limit=${limit}`);
+  public static async getNotificationHistory(params?: {
+    page?: number;
+    limit?: number;
+    target_type?: string;
+    search?: string;
+  }): Promise<PaginatedResponse<BroadcastNotificationItem>> {
+    const q = new URLSearchParams();
+    if (params?.page) q.append('page', String(params.page));
+    if (params?.limit) q.append('limit', String(params.limit));
+    if (params?.target_type && params.target_type !== 'all') q.append('target_type', params.target_type);
+    if (params?.search) q.append('search', params.search);
+    const qs = q.toString();
+    return this.request(`/admin/notifications/history${qs ? `?${qs}` : ''}`);
   }
 
   // ---------------- System Operations ----------------
@@ -470,8 +539,17 @@ export class ApiService {
     });
   }
 
-  public static async getBackups(): Promise<{ backups: BackupItem[] }> {
-    return this.request('/admin/system/backups');
+  public static async getBackups(params?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+  }): Promise<{ backups: BackupItem[]; items?: BackupItem[]; total: number; page: number; limit: number; total_pages: number }> {
+    const q = new URLSearchParams();
+    if (params?.page) q.append('page', String(params.page));
+    if (params?.limit) q.append('limit', String(params.limit));
+    if (params?.search) q.append('search', params.search);
+    const qs = q.toString();
+    return this.request(`/admin/system/backups${qs ? `?${qs}` : ''}`);
   }
 
   public static async downloadBackup(filename: string): Promise<void> {
@@ -571,6 +649,15 @@ export class ApiService {
     });
   }
 
+  public static async bulkDeleteQuestions(
+    questionIds: string[]
+  ): Promise<{ deleted_count: number }> {
+    return this.request('/admin/questions/bulk-delete', {
+      method: 'POST',
+      body: JSON.stringify({ question_ids: questionIds }),
+    });
+  }
+
   // ---------------- Promo / Gift Codes ----------------
   public static async listPromos(params: {
     page?: number;
@@ -630,8 +717,13 @@ export class ApiService {
 
   public static async getPromoRedemptions(
     promoId: string,
-    limit = 50
-  ): Promise<{ promo: PromoCodeItem; items: PromoRedemptionItem[]; total: number }> {
-    return this.request(`/admin/promos/${encodeURIComponent(promoId)}/redemptions?limit=${limit}`);
+    params?: { page?: number; limit?: number; search?: string }
+  ): Promise<{ promo: PromoCodeItem; items: PromoRedemptionItem[]; total: number; page: number; limit: number; total_pages: number }> {
+    const q = new URLSearchParams();
+    if (params?.page) q.append('page', String(params.page));
+    if (params?.limit) q.append('limit', String(params.limit));
+    if (params?.search) q.append('search', params.search);
+    const qs = q.toString();
+    return this.request(`/admin/promos/${encodeURIComponent(promoId)}/redemptions${qs ? `?${qs}` : ''}`);
   }
 }

@@ -40,7 +40,7 @@ interface DashboardViewProps {
   currentAdmin: AdminUser | null;
   onRefresh: () => void;
   onOpenBulkCoins: () => void;
-  onNavigateTab: (tab: NavTab) => void;
+  onNavigateTab: (tab: NavTab, userFilter?: 'all' | 'real' | 'bot' | 'banned' | 'locked') => void;
   onInspectUserById: (userId: string) => void;
   onConfirm: (opts: ConfirmDialogOptions) => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
@@ -279,7 +279,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigateTab('users')}>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => onNavigateTab('users', 'locked')}>
               {lang === 'fa' ? 'بررسی در بازیکنان' : 'Inspect Players'}
             </button>
             {canWriteUsers && (

@@ -166,11 +166,20 @@ export interface GameRoundItem {
   game_data?: any;
 }
 
+export interface PaginatedResponse<T> {
+  items: T[];
+  total: number;
+  page: number;
+  limit: number;
+  total_pages: number;
+}
+
 export interface PurchaseItem {
   _id: string;
   user_id: string;
   username?: string;
   product_id: string;
+  coin_amount?: number;
   market_type: string;
   token: string;
   date: string;

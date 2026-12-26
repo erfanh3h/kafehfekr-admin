@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Bell, Send, RefreshCw, Users, User, Shield, Clock } from 'lucide-react';
+import { Bell, Send, RefreshCw, Users, User, Shield, Clock, Search, X } from 'lucide-react';
 import { ApiService } from '../services/api';
 import { BroadcastNotificationItem, ConfirmDialogOptions, LangCode } from '../types';
 import { formatDateTime, formatNumber } from '../utils/adminUtils';
+import { Pagination } from './Pagination';
 
 interface NotificationsViewProps {
   onConfirm: (opts: ConfirmDialogOptions) => void;
@@ -23,13 +24,27 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
   const [sending, setSending] = useState(false);
 
   const [history, setHistory] = useState<BroadcastNotificationItem[]>([]);
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyLimit, setHistoryLimit] = useState(10);
+  const [historyTotal, setHistoryTotal] = useState(0);
+  const [historyTotalPages, setHistoryTotalPages] = useState(1);
+  const [historyTargetFilter, setHistoryTargetFilter] = useState<'all' | 'all_players' | 'user' | 'clan'>('all');
+  const [historySearchInput, setHistorySearchInput] = useState('');
+  const [historyAppliedSearch, setHistoryAppliedSearch] = useState('');
   const [loading, setLoading] = useState(true);
 
   const fetchHistory = async () => {
     setLoading(true);
     try {
-      const res = await ApiService.getNotificationHistory(30);
+      const res = await ApiService.getNotificationHistory({
+        page: historyPage,
+        limit: historyLimit,
+        target_type: historyTargetFilter !== 'all' ? historyTargetFilter : undefined,
+        search: historyAppliedSearch || undefined,
+      });
       setHistory(res.items || []);
+      setHistoryTotal(res.total || 0);
+      setHistoryTotalPages(res.total_pages || 1);
     } catch (err: any) {
       onNotify(err.message, 'error');
     } finally {
@@ -39,7 +54,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
 
   useEffect(() => {
     fetchHistory();
-  }, []);
+  }, [historyPage, historyLimit, historyTargetFilter, historyAppliedSearch]);
 
   const templates =
     lang === 'fa'
@@ -98,6 +113,7 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
       setMessage('');
       setUserId('');
       setClanId('');
+      setHistoryPage(1);
       fetchHistory();
     } catch (err: any) {
       onNotify(err.message, 'error');
@@ -297,14 +313,63 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
 
         {/* Sent History */}
         <section className="card">
-          <div className="card-header">
+          <div className="card-header" style={{ flexWrap: 'wrap' }}>
             <div className="card-title">
               <Clock size={16} className="text-sapphire" />
               <span>{lang === 'fa' ? 'تاریخچه ارسال‌های اخیر' : 'Recent Broadcasts'}</span>
             </div>
             <span className="mono text-muted" style={{ fontSize: 12 }}>
-              {formatNumber(history.length, lang)}
+              {formatNumber(historyTotal, lang)}
             </span>
+          </div>
+
+          <div className="toolbar" style={{ marginBottom: 12 }}>
+            <form
+              className="search-box"
+              style={{ minWidth: 180 }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                setHistoryPage(1);
+                setHistoryAppliedSearch(historySearchInput.trim());
+              }}
+            >
+              <Search size={14} className="search-icon" />
+              <input
+                type="text"
+                className="input-field"
+                value={historySearchInput}
+                onChange={(e) => setHistorySearchInput(e.target.value)}
+                placeholder={lang === 'fa' ? 'جستجو در عنوان، متن یا مقصد...' : 'Search title, body, target...'}
+              />
+              {(historySearchInput || historyAppliedSearch) && (
+                <button
+                  type="button"
+                  className="search-clear"
+                  onClick={() => {
+                    setHistorySearchInput('');
+                    setHistoryAppliedSearch('');
+                    setHistoryPage(1);
+                  }}
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </form>
+
+            <select
+              className="select-field"
+              style={{ width: 'auto', minWidth: 130 }}
+              value={historyTargetFilter}
+              onChange={(e) => {
+                setHistoryTargetFilter(e.target.value as any);
+                setHistoryPage(1);
+              }}
+            >
+              <option value="all">{lang === 'fa' ? 'همه ارسال‌ها' : 'All Types'}</option>
+              <option value="all_players">{lang === 'fa' ? 'همگانی' : 'Broadcast'}</option>
+              <option value="user">{lang === 'fa' ? 'بازیکن' : 'Player'}</option>
+              <option value="clan">{lang === 'fa' ? 'کلن' : 'Clan'}</option>
+            </select>
           </div>
 
           {loading ? (
@@ -316,39 +381,63 @@ export const NotificationsView: React.FC<NotificationsViewProps> = ({
           ) : history.length === 0 ? (
             <div className="empty-state">
               <Bell size={24} />
-              <span>{lang === 'fa' ? 'هنوز اعلانی ارسال نشده است.' : 'No notifications sent yet.'}</span>
+              <span>{lang === 'fa' ? 'اعلانی با این فیلتر یافت نشد.' : 'No notifications found.'}</span>
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 500, overflowY: 'auto' }}>
-              {history.map((item) => (
-                <div
-                  key={item._id}
-                  style={{
-                    padding: '12px 14px',
-                    borderRadius: 'var(--radius-md)',
-                    background: 'var(--bg-surface-2)',
-                    border: '1px solid var(--border-subtle)',
+            <>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {history.map((item) => (
+                  <div
+                    key={item._id}
+                    style={{
+                      padding: '12px 14px',
+                      borderRadius: 'var(--radius-md)',
+                      background: 'var(--bg-surface-2)',
+                      border: '1px solid var(--border-subtle)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                      <strong style={{ fontSize: 13.5 }}>{item.title}</strong>
+                      <span className="tag accent mono">
+                        {formatNumber(item.sent_count, lang)} {lang === 'fa' ? 'نفر' : 'sent'}
+                      </span>
+                    </div>
+                    <p className="text-secondary" style={{ fontSize: 12.5, marginBottom: 8 }}>
+                      {item.message}
+                    </p>
+                    <div className="meta-inline" style={{ fontSize: 11.5, flexWrap: 'wrap' }}>
+                      <span className="mono">{item.target_type}</span>
+                      {item.target_label && (
+                        <>
+                          <span className="meta-sep">·</span>
+                          <span className="mono">{item.target_label}</span>
+                        </>
+                      )}
+                      <span className="meta-sep">·</span>
+                      <span>{item.admin_username || item.admin_id}</span>
+                      <span className="meta-sep">·</span>
+                      <span className="mono">{formatDateTime(item.created_at, lang)}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div style={{ marginTop: 12, borderRadius: 'var(--radius-md)', overflow: 'hidden', border: '1px solid var(--border-subtle)' }}>
+                <Pagination
+                  page={historyPage}
+                  totalPages={historyTotalPages}
+                  total={historyTotal}
+                  limit={historyLimit}
+                  onPageChange={setHistoryPage}
+                  onLimitChange={(nextLimit) => {
+                    setHistoryLimit(nextLimit);
+                    setHistoryPage(1);
                   }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                    <strong style={{ fontSize: 13.5 }}>{item.title}</strong>
-                    <span className="tag accent mono">
-                      {formatNumber(item.sent_count, lang)} {lang === 'fa' ? 'نفر' : 'sent'}
-                    </span>
-                  </div>
-                  <p className="text-secondary" style={{ fontSize: 12.5, marginBottom: 8 }}>
-                    {item.message}
-                  </p>
-                  <div className="meta-inline" style={{ fontSize: 11.5 }}>
-                    <span className="mono">{item.target_type}</span>
-                    <span className="meta-sep">·</span>
-                    <span>{item.admin_username || item.admin_id}</span>
-                    <span className="meta-sep">·</span>
-                    <span className="mono">{formatDateTime(item.created_at, lang)}</span>
-                  </div>
-                </div>
-              ))}
-            </div>
+                  limitOptions={[10, 20, 50]}
+                  lang={lang}
+                  alwaysShowWhenTotalPositive
+                />
+              </div>
+            </>
           )}
         </section>
       </div>

@@ -5,7 +5,9 @@ import {
   escapeCsvCell,
   buildCsvContent,
   computeChartPoints,
+  computePaginationRange,
   getAuditActionLabel,
+  STORE_COIN_PACKS,
 } from '../src/utils/adminUtils';
 import type { AdminUser } from '../src/types';
 
@@ -74,5 +76,14 @@ test('computeChartPoints generates valid SVG paths for empty, single, and multi-
 test('getAuditActionLabel returns localized labels and falls back for unknown actions', () => {
   assert.equal(getAuditActionLabel('set_maintenance_mode', 'en'), 'Maintenance Mode');
   assert.equal(getAuditActionLabel('set_maintenance_mode', 'fa'), 'تغییر حالت تعمیرات');
+  assert.equal(getAuditActionLabel('bulk_delete_questions', 'en'), 'Bulk Delete Questions');
   assert.equal(getAuditActionLabel('custom_unknown_event', 'en'), 'custom_unknown_event');
+});
+
+test('computePaginationRange renders compact page tokens with ellipsis for large page counts', () => {
+  assert.deepEqual(computePaginationRange(1, 5), [1, 2, 3, 4, 5]);
+  assert.deepEqual(computePaginationRange(1, 20), [1, 2, 'ellipsis', 20]);
+  assert.deepEqual(computePaginationRange(10, 20), [1, 'ellipsis', 9, 10, 11, 'ellipsis', 20]);
+  assert.deepEqual(computePaginationRange(20, 20), [1, 'ellipsis', 19, 20]);
+  assert.equal(STORE_COIN_PACKS['6'], 1700);
 });

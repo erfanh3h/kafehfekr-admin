@@ -183,6 +183,7 @@ const AUDIT_LABELS: Record<string, { fa: string; en: string }> = {
   update_question: { fa: 'ویرایش سوال کوییز', en: 'Update Quiz Question' },
   delete_question: { fa: 'حذف سوال کوییز', en: 'Delete Quiz Question' },
   bulk_import_questions: { fa: 'ورود گروهی سوالات', en: 'Bulk Import Questions' },
+  bulk_delete_questions: { fa: 'حذف گروهی سوالات', en: 'Bulk Delete Questions' },
   create_promo: { fa: 'ایجاد کد هدیه', en: 'Create Promo Code' },
   update_promo: { fa: 'ویرایش کد هدیه', en: 'Update Promo Code' },
   delete_promo: { fa: 'حذف کد هدیه', en: 'Delete Promo Code' },
@@ -201,3 +202,53 @@ export function getAuditActionLabel(action: string, lang: LangCode): string {
 }
 
 export const AUDIT_ACTION_OPTIONS = Object.keys(AUDIT_LABELS);
+
+/**
+ * Computes compact page number tokens (numbers or 'ellipsis') for pagination UI.
+ */
+export function computePaginationRange(
+  currentPage: number,
+  totalPages: number,
+  siblingCount = 1
+): Array<number | 'ellipsis'> {
+  const total = Math.max(1, Math.floor(totalPages));
+  const current = Math.max(1, Math.min(Math.floor(currentPage), total));
+
+  if (total <= 5 + siblingCount * 2) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+
+  const leftSibling = Math.max(current - siblingCount, 1);
+  const rightSibling = Math.min(current + siblingCount, total);
+  const showLeftDots = leftSibling > 2;
+  const showRightDots = rightSibling < total - 1;
+
+  const range: Array<number | 'ellipsis'> = [1];
+  if (showLeftDots) {
+    range.push('ellipsis');
+  } else {
+    for (let p = 2; p < leftSibling; p++) range.push(p);
+  }
+
+  for (let p = leftSibling; p <= rightSibling; p++) {
+    if (p !== 1 && p !== total) range.push(p);
+  }
+
+  if (showRightDots) {
+    range.push('ellipsis');
+  } else {
+    for (let p = rightSibling + 1; p < total; p++) range.push(p);
+  }
+
+  if (total > 1) range.push(total);
+  return range;
+}
+
+export const STORE_COIN_PACKS: Record<string, number> = {
+  '1': 50,
+  '2': 160,
+  '3': 330,
+  '4': 525,
+  '5': 1100,
+  '6': 1700,
+};

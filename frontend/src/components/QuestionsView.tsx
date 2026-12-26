@@ -8,8 +8,6 @@ import {
   Edit3,
   Trash2,
   X,
-  ChevronRight,
-  ChevronLeft,
   CheckCircle,
   Download,
   Layers,
@@ -23,6 +21,7 @@ import {
   QuizQuestionItem,
 } from '../types';
 import { buildCsvContent, formatNumber, hasAdminPermission } from '../utils/adminUtils';
+import { Pagination } from './Pagination';
 
 interface QuestionsViewProps {
   currentAdmin: AdminUser | null;
@@ -52,8 +51,10 @@ export const QuestionsView: React.FC<QuestionsViewProps> = ({
   const [totalBankCount, setTotalBankCount] = useState(0);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
   const [totalPages, setTotalPages] = useState(1);
   const [loading, setLoading] = useState(true);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const [searchInput, setSearchInput] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
@@ -96,13 +97,14 @@ export const QuestionsView: React.FC<QuestionsViewProps> = ({
     try {
       const res = await ApiService.listQuestions({
         page,
-        limit: 20,
+        limit,
         search: appliedSearch || undefined,
         category_title: categoryFilter !== 'all' ? categoryFilter : undefined,
       });
       setQuestions(res.items || []);
       setTotal(res.total || 0);
       setTotalPages(res.total_pages || 1);
+      setSelectedIds([]);
     } catch (err: any) {
       onNotify(err.message || 'خطا در دریافت بانک سوالات', 'error');
     } finally {
@@ -116,7 +118,47 @@ export const QuestionsView: React.FC<QuestionsViewProps> = ({
 
   useEffect(() => {
     fetchQuestions();
-  }, [page, appliedSearch, categoryFilter]);
+  }, [page, limit, appliedSearch, categoryFilter]);
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedIds.length === questions.length) {
+      setSelectedIds([]);
+    } else {
+      setSelectedIds(questions.map((q) => q._id));
+    }
+  };
+
+  const handleBulkDelete = () => {
+    if (selectedIds.length === 0) return;
+    onConfirm({
+      title: lang === 'fa' ? 'حذف گروهی سوالات' : 'Bulk Delete Questions',
+      message:
+        lang === 'fa'
+          ? `آیا از حذف ${formatNumber(selectedIds.length, lang)} سوال انتخاب‌شده اطمینان دارید؟`
+          : `Permanently delete ${selectedIds.length} selected questions?`,
+      variant: 'danger',
+      confirmLabel: lang === 'fa' ? 'حذف انتخاب‌شده‌ها' : 'Delete Selected',
+      onConfirm: async () => {
+        try {
+          const res = await ApiService.bulkDeleteQuestions(selectedIds);
+          onNotify(
+            lang === 'fa'
+              ? `${formatNumber(res.deleted_count, lang)} سوال حذف شد.`
+              : `Deleted ${res.deleted_count} questions.`,
+            'success'
+          );
+          fetchQuestions();
+          fetchCategories();
+        } catch (err: any) {
+          onNotify(err.message, 'error');
+        }
+      },
+    });
+  };
 
   const openCreateModal = () => {
     setEditingItem(null);
@@ -397,11 +439,40 @@ export const QuestionsView: React.FC<QuestionsViewProps> = ({
         </select>
       </div>
 
+      {/* Bulk Selection Bar */}
+      {canWrite && selectedIds.length > 0 && (
+        <div className="bulk-bar">
+          <div style={{ fontSize: 13, fontWeight: 600 }}>
+            {formatNumber(selectedIds.length, lang)}{' '}
+            {lang === 'fa' ? 'سوال انتخاب شده است' : 'questions selected'}
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn btn-danger-solid btn-sm" onClick={handleBulkDelete}>
+              <Trash2 size={14} />
+              <span>{lang === 'fa' ? 'حذف گروهی' : 'Delete Selected'}</span>
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSelectedIds([])}>
+              {lang === 'fa' ? 'لغو انتخاب' : 'Clear'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Questions Table */}
       <div className="table-wrap">
         <table className="data-table">
           <thead>
             <tr>
+              {canWrite && (
+                <th style={{ width: 36 }}>
+                  <input
+                    type="checkbox"
+                    checked={questions.length > 0 && selectedIds.length === questions.length}
+                    onChange={toggleSelectAll}
+                    aria-label={lang === 'fa' ? 'انتخاب همه' : 'Select all'}
+                  />
+                </th>
+              )}
               <th style={{ width: 72 }}>#</th>
               <th style={{ width: 150 }}>{lang === 'fa' ? 'دسته‌بندی' : 'Category'}</th>
               <th>{lang === 'fa' ? 'متن سوال و گزینه‌ها' : 'Question & Options'}</th>
@@ -412,14 +483,14 @@ export const QuestionsView: React.FC<QuestionsViewProps> = ({
             {loading ? (
               Array.from({ length: 5 }).map((_, idx) => (
                 <tr key={idx}>
-                  <td colSpan={canWrite ? 4 : 3}>
+                  <td colSpan={canWrite ? 5 : 3}>
                     <div className="skeleton" style={{ height: 22 }} />
                   </td>
                 </tr>
               ))
             ) : questions.length === 0 ? (
               <tr>
-                <td colSpan={canWrite ? 4 : 3}>
+                <td colSpan={canWrite ? 5 : 3}>
                   <div className="empty-state">
                     <HelpCircle size={26} />
                     <span>{lang === 'fa' ? 'هیچ سوالی با این فیلتر یافت نشد.' : 'No questions found.'}</span>
@@ -427,8 +498,20 @@ export const QuestionsView: React.FC<QuestionsViewProps> = ({
                 </td>
               </tr>
             ) : (
-              questions.map((q) => (
-                <tr key={q._id}>
+              questions.map((q) => {
+                const isSelected = selectedIds.includes(q._id);
+                return (
+                <tr key={q._id} className={isSelected ? 'row-selected' : ''}>
+                  {canWrite && (
+                    <td>
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelect(q._id)}
+                        aria-label={`Select question ${q.question_id ?? q._id}`}
+                      />
+                    </td>
+                  )}
                   <td className="mono text-muted">{q.question_id ?? '—'}</td>
                   <td>
                     <span className="tag sapphire">{q.category_title || 'اطلاعات عمومی'}</span>
@@ -476,40 +559,26 @@ export const QuestionsView: React.FC<QuestionsViewProps> = ({
                     </td>
                   )}
                 </tr>
-              ))
+                );
+              })
             )}
           </tbody>
         </table>
 
-        {totalPages > 1 && (
-          <div className="pagination">
-            <span>
-              {lang === 'fa'
-                ? `صفحه ${formatNumber(page, lang)} از ${formatNumber(totalPages, lang)} (کل: ${formatNumber(total, lang)})`
-                : `Page ${page} of ${totalPages} (${total} total)`}
-            </span>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => p - 1)}
-              >
-                {lang === 'fa' ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
-                <span>{lang === 'fa' ? 'قبلی' : 'Prev'}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                <span>{lang === 'fa' ? 'بعدی' : 'Next'}</span>
-                {lang === 'fa' ? <ChevronLeft size={14} /> : <ChevronRight size={14} />}
-              </button>
-            </div>
-          </div>
-        )}
+        <Pagination
+          page={page}
+          totalPages={totalPages}
+          total={total}
+          limit={limit}
+          onPageChange={setPage}
+          onLimitChange={(nextLimit) => {
+            setLimit(nextLimit);
+            setPage(1);
+          }}
+          limitOptions={[20, 50, 100]}
+          lang={lang}
+          alwaysShowWhenTotalPositive
+        />
       </div>
 
       {/* Create / Edit Question Modal */}

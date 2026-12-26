@@ -30,6 +30,7 @@ import {
   getAuditActionLabel,
   hasAdminPermission,
 } from '../utils/adminUtils';
+import { Pagination } from './Pagination';
 
 interface SystemViewProps {
   currentAdmin: AdminUser | null;
@@ -47,7 +48,19 @@ export const SystemView: React.FC<SystemViewProps> = ({
   const [runtime, setRuntime] = useState<RuntimeStatus | null>(null);
   const [loadingRuntime, setLoadingRuntime] = useState(true);
   const [backups, setBackups] = useState<BackupItem[]>([]);
+  const [backupsPage, setBackupsPage] = useState(1);
+  const [backupsLimit, setBackupsLimit] = useState(10);
+  const [backupsTotal, setBackupsTotal] = useState(0);
+  const [backupsTotalPages, setBackupsTotalPages] = useState(1);
+  const [backupsSearchInput, setBackupsSearchInput] = useState('');
+  const [backupsAppliedSearch, setBackupsAppliedSearch] = useState('');
+
   const [logs, setLogs] = useState<AuditLogItem[]>([]);
+  const [logsPage, setLogsPage] = useState(1);
+  const [logsLimit, setLogsLimit] = useState(20);
+  const [logsTotal, setLogsTotal] = useState(0);
+  const [logsTotalPages, setLogsTotalPages] = useState(1);
+
   const [loadingBackups, setLoadingBackups] = useState(false);
   const [loadingLogs, setLoadingLogs] = useState(true);
   const [backingUp, setBackingUp] = useState(false);
@@ -75,8 +88,15 @@ export const SystemView: React.FC<SystemViewProps> = ({
     if (!canBackup) return;
     setLoadingBackups(true);
     try {
-      const res = await ApiService.getBackups();
-      setBackups(res.backups || []);
+      const res = await ApiService.getBackups({
+        page: backupsPage,
+        limit: backupsLimit,
+        search: backupsAppliedSearch || undefined,
+      });
+      const list = res.backups || res.items || [];
+      setBackups(list);
+      setBackupsTotal(res.total ?? list.length);
+      setBackupsTotalPages(res.total_pages ?? 1);
     } catch (err: any) {
       onNotify(err.message, 'error');
     } finally {
@@ -88,11 +108,15 @@ export const SystemView: React.FC<SystemViewProps> = ({
     setLoadingLogs(true);
     try {
       const res = await ApiService.getAuditLogs({
-        limit: 80,
+        page: logsPage,
+        limit: logsLimit,
         action: actionFilter,
         search: appliedSearch || undefined,
       });
-      setLogs(res.logs || []);
+      const list = res.logs || res.items || [];
+      setLogs(list);
+      setLogsTotal(res.total ?? list.length);
+      setLogsTotalPages(res.total_pages ?? 1);
     } catch (err: any) {
       onNotify(err.message, 'error');
     } finally {
@@ -102,12 +126,15 @@ export const SystemView: React.FC<SystemViewProps> = ({
 
   useEffect(() => {
     fetchRuntime();
+  }, []);
+
+  useEffect(() => {
     fetchBackups();
-  }, [canBackup]);
+  }, [canBackup, backupsPage, backupsLimit, backupsAppliedSearch]);
 
   useEffect(() => {
     fetchLogs();
-  }, [actionFilter, appliedSearch]);
+  }, [logsPage, logsLimit, actionFilter, appliedSearch]);
 
   const handleTriggerBackup = async () => {
     setBackingUp(true);
@@ -396,14 +423,47 @@ export const SystemView: React.FC<SystemViewProps> = ({
       {/* Backups Section */}
       {canBackup && (
         <section className="card" style={{ marginBottom: 20 }}>
-          <div className="card-header">
+          <div className="card-header" style={{ flexWrap: 'wrap' }}>
             <div className="card-title">
               <HardDrive size={16} className="text-accent" />
               <span>{lang === 'fa' ? 'فایل‌های پشتیبان دیتابیس' : 'Database Snapshots'}</span>
             </div>
-            <span className="mono text-muted" style={{ fontSize: 12 }}>
-              {formatNumber(backups.length, lang)} {lang === 'fa' ? 'نسخه' : 'archives'}
-            </span>
+            <div className="toolbar-group">
+              <form
+                className="search-box"
+                style={{ minWidth: 190 }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setBackupsPage(1);
+                  setBackupsAppliedSearch(backupsSearchInput.trim());
+                }}
+              >
+                <Search size={14} className="search-icon" />
+                <input
+                  type="text"
+                  className="input-field"
+                  value={backupsSearchInput}
+                  onChange={(e) => setBackupsSearchInput(e.target.value)}
+                  placeholder={lang === 'fa' ? 'جستجوی فایل پشتیبان...' : 'Search backup name...'}
+                />
+                {(backupsSearchInput || backupsAppliedSearch) && (
+                  <button
+                    type="button"
+                    className="search-clear"
+                    onClick={() => {
+                      setBackupsSearchInput('');
+                      setBackupsAppliedSearch('');
+                      setBackupsPage(1);
+                    }}
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </form>
+              <span className="mono text-muted" style={{ fontSize: 12 }}>
+                {formatNumber(backupsTotal, lang)} {lang === 'fa' ? 'نسخه' : 'archives'}
+              </span>
+            </div>
           </div>
 
           <div className="table-wrap">
@@ -467,6 +527,21 @@ export const SystemView: React.FC<SystemViewProps> = ({
                 )}
               </tbody>
             </table>
+
+            <Pagination
+              page={backupsPage}
+              totalPages={backupsTotalPages}
+              total={backupsTotal}
+              limit={backupsLimit}
+              onPageChange={setBackupsPage}
+              onLimitChange={(nextLimit) => {
+                setBackupsLimit(nextLimit);
+                setBackupsPage(1);
+              }}
+              limitOptions={[5, 10, 20]}
+              lang={lang}
+              alwaysShowWhenTotalPositive
+            />
           </div>
         </section>
       )}
@@ -494,6 +569,7 @@ export const SystemView: React.FC<SystemViewProps> = ({
               style={{ minWidth: 210 }}
               onSubmit={(e) => {
                 e.preventDefault();
+                setLogsPage(1);
                 setAppliedSearch(searchInput.trim());
               }}
             >
@@ -513,6 +589,7 @@ export const SystemView: React.FC<SystemViewProps> = ({
                   onClick={() => {
                     setSearchInput('');
                     setAppliedSearch('');
+                    setLogsPage(1);
                   }}
                 >
                   <X size={14} />
@@ -524,7 +601,10 @@ export const SystemView: React.FC<SystemViewProps> = ({
               className="select-field"
               style={{ width: 'auto', minWidth: 180 }}
               value={actionFilter}
-              onChange={(e) => setActionFilter(e.target.value)}
+              onChange={(e) => {
+                setActionFilter(e.target.value);
+                setLogsPage(1);
+              }}
               aria-label={lang === 'fa' ? 'فیلتر نوع عملیات' : 'Filter audit action'}
             >
               <option value="all">{lang === 'fa' ? 'همه عملیات‌ها' : 'All Actions'}</option>
@@ -583,6 +663,21 @@ export const SystemView: React.FC<SystemViewProps> = ({
               )}
             </tbody>
           </table>
+
+          <Pagination
+            page={logsPage}
+            totalPages={logsTotalPages}
+            total={logsTotal}
+            limit={logsLimit}
+            onPageChange={setLogsPage}
+            onLimitChange={(nextLimit) => {
+              setLogsLimit(nextLimit);
+              setLogsPage(1);
+            }}
+            limitOptions={[20, 50, 100]}
+            lang={lang}
+            alwaysShowWhenTotalPositive
+          />
         </div>
       </section>
     </div>

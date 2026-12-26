@@ -5,15 +5,15 @@ import {
   Eye,
   Trash2,
   RefreshCw,
-  ChevronRight,
-  ChevronLeft,
   X,
   Trophy,
   Users,
+  ArrowUpDown,
 } from 'lucide-react';
 import { ApiService } from '../services/api';
 import { AdminUser, ClanItem, ConfirmDialogOptions, LangCode } from '../types';
 import { formatNumber, hasAdminPermission } from '../utils/adminUtils';
+import { Pagination } from './Pagination';
 
 interface ClansViewProps {
   currentAdmin: AdminUser | null;
@@ -35,10 +35,13 @@ export const ClansView: React.FC<ClansViewProps> = ({
   const [clans, setClans] = useState<ClanItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
   const [searchInput, setSearchInput] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
+  const [sortBy, setSortBy] = useState('clan_score');
+  const [sortOrder, setSortOrder] = useState<-1 | 1>(-1);
 
   const canManageClans = hasAdminPermission(currentAdmin, 'clans:manage');
 
@@ -47,8 +50,10 @@ export const ClansView: React.FC<ClansViewProps> = ({
     try {
       const res = await ApiService.getClans({
         page,
-        limit: 20,
+        limit,
         search: appliedSearch || undefined,
+        sort_by: sortBy,
+        sort_order: sortOrder,
       });
       setClans(res.items || []);
       setTotal(res.total || 0);
@@ -62,7 +67,7 @@ export const ClansView: React.FC<ClansViewProps> = ({
 
   useEffect(() => {
     fetchClans();
-  }, [page, appliedSearch]);
+  }, [page, limit, appliedSearch, sortBy, sortOrder]);
 
   const handleDisband = (clan: ClanItem) => {
     onConfirm({
@@ -134,6 +139,35 @@ export const ClansView: React.FC<ClansViewProps> = ({
             </button>
           )}
         </form>
+
+        <div className="toolbar-group">
+          <select
+            className="select-field"
+            style={{ width: 'auto', minWidth: 150 }}
+            value={sortBy}
+            onChange={(e) => {
+              setSortBy(e.target.value);
+              setPage(1);
+            }}
+            aria-label={lang === 'fa' ? 'مرتب‌سازی کلن‌ها' : 'Sort clans'}
+          >
+            <option value="clan_score">{lang === 'fa' ? 'امتیاز کلن' : 'Trophies'}</option>
+            <option value="clan_level">{lang === 'fa' ? 'سطح کلن' : 'Level'}</option>
+            <option value="member_count">{lang === 'fa' ? 'تعداد اعضا' : 'Members'}</option>
+            <option value="created_at">{lang === 'fa' ? 'تاریخ ایجاد' : 'Created Date'}</option>
+          </select>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              setSortOrder((prev) => (prev === -1 ? 1 : -1));
+              setPage(1);
+            }}
+          >
+            <ArrowUpDown size={14} />
+            <span>{sortOrder === -1 ? (lang === 'fa' ? 'نزولی' : 'Desc') : lang === 'fa' ? 'صعودی' : 'Asc'}</span>
+          </button>
+        </div>
       </div>
 
       <div className="table-wrap">
@@ -236,35 +270,19 @@ export const ClansView: React.FC<ClansViewProps> = ({
           </tbody>
         </table>
 
-        {totalPages > 1 && (
-          <div className="pagination">
-            <span>
-              {lang === 'fa'
-                ? `صفحه ${formatNumber(page, lang)} از ${formatNumber(totalPages, lang)}`
-                : `Page ${page} of ${totalPages}`}
-            </span>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => p - 1)}
-              >
-                {lang === 'fa' ? <ChevronRight size={14} /> : <ChevronLeft size={14} />}
-                <span>{lang === 'fa' ? 'قبلی' : 'Prev'}</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                <span>{lang === 'fa' ? 'بعدی' : 'Next'}</span>
-                {lang === 'fa' ? <ChevronLeft size={14} /> : <ChevronRight size={14} />}
-              </button>
-            </div>
-          </div>
-        )}
+        <Pagination
+          page={page}
+          totalPages={totalPages}
+          total={total}
+          limit={limit}
+          onPageChange={setPage}
+          onLimitChange={(nextLimit) => {
+            setLimit(nextLimit);
+            setPage(1);
+          }}
+          lang={lang}
+          alwaysShowWhenTotalPositive
+        />
       </div>
     </div>
   );

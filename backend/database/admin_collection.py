@@ -137,6 +137,53 @@ class AdminCollectionManager:
         cursor = self.collection.find(query).sort([("created_at", pymongo.DESCENDING)])
         return [self._sanitize_admin(doc) for doc in cursor]
 
+    def list_admins_paginated(
+        self,
+        page: int = 1,
+        limit: int = 20,
+        search: str | None = None,
+        role: str | None = None,
+        include_inactive: bool = True,
+    ) -> dict:
+        import re
+
+        conditions = []
+        if not include_inactive:
+            conditions.append({"is_active": True})
+        if role and role != "all" and role in ROLE_PERMISSIONS:
+            conditions.append({"role": role})
+        if search and str(search).strip():
+            esc = re.escape(str(search).strip())
+            conditions.append({
+                "$or": [
+                    {"username": {"$regex": esc, "$options": "i"}},
+                    {"full_name": {"$regex": esc, "$options": "i"}},
+                    {"_id": {"$regex": esc, "$options": "i"}},
+                ]
+            })
+
+        if len(conditions) == 0:
+            query = {}
+        elif len(conditions) == 1:
+            query = conditions[0]
+        else:
+            query = {"$and": conditions}
+
+        safe_page = max(1, int(page or 1))
+        safe_limit = max(1, min(int(limit or 20), 100))
+        skip = (safe_page - 1) * safe_limit
+        total = self.collection.count_documents(query)
+        cursor = self.collection.find(query).sort([("created_at", pymongo.DESCENDING)]).skip(skip).limit(safe_limit)
+        items = [self._sanitize_admin(doc) for doc in cursor]
+        return {
+            "items": items,
+            "admins": items,
+            "total": total,
+            "page": safe_page,
+            "limit": safe_limit,
+            "total_pages": max(1, (total + safe_limit - 1) // safe_limit),
+        }
+
     def update_admin(
         self,
         admin_id: str,

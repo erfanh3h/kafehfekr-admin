@@ -12,6 +12,9 @@ import {
   UserMinus,
   Edit3,
   Send,
+  Search,
+  Trophy,
+  Eye,
 } from 'lucide-react';
 import { ApiService } from '../services/api';
 import {
@@ -22,10 +25,12 @@ import {
   GamePlayItem,
   GameRoundItem,
   LangCode,
+  PurchaseItem,
   UserFullDetails,
   UserItem,
 } from '../types';
-import { formatDateTime, formatNumber, hasAdminPermission } from '../utils/adminUtils';
+import { formatDateTime, formatNumber, hasAdminPermission, STORE_COIN_PACKS } from '../utils/adminUtils';
+import { Pagination } from './Pagination';
 
 // =========================================================================
 // 1. User Details & Edit Modal (works with any userId)
@@ -36,6 +41,7 @@ interface UserDetailsModalProps {
   initialTab?: 'overview' | 'games' | 'purchases' | 'edit' | 'notify';
   currentAdmin: AdminUser | null;
   onClose: () => void;
+  onOpenGameDetails?: (gameId: string) => void;
   onSuccess: () => void;
   onNotify: (msg: string, type?: 'success' | 'error' | 'info') => void;
   lang: LangCode;
@@ -46,6 +52,7 @@ export const UserDetailsModal: React.FC<UserDetailsModalProps> = ({
   initialTab,
   currentAdmin,
   onClose,
+  onOpenGameDetails,
   onSuccess,
   onNotify,
   lang,
@@ -53,6 +60,20 @@ export const UserDetailsModal: React.FC<UserDetailsModalProps> = ({
   const [details, setDetails] = useState<UserFullDetails | null>(null);
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState<'overview' | 'games' | 'purchases' | 'edit' | 'notify'>('overview');
+
+  // Paginated Games tab state
+  const [gamesList, setGamesList] = useState<GamePlayItem[]>([]);
+  const [gamesPage, setGamesPage] = useState(1);
+  const [gamesTotal, setGamesTotal] = useState(0);
+  const [gamesTotalPages, setGamesTotalPages] = useState(1);
+  const [loadingGames, setLoadingGames] = useState(false);
+
+  // Paginated Purchases tab state
+  const [purchasesList, setPurchasesList] = useState<PurchaseItem[]>([]);
+  const [purchasesPage, setPurchasesPage] = useState(1);
+  const [purchasesTotal, setPurchasesTotal] = useState(0);
+  const [purchasesTotalPages, setPurchasesTotalPages] = useState(1);
+  const [loadingPurchases, setLoadingPurchases] = useState(false);
 
   // Edit form state
   const [editUsername, setEditUsername] = useState('');
@@ -80,6 +101,10 @@ export const UserDetailsModal: React.FC<UserDetailsModalProps> = ({
       setEditCoin(res.user.coin || 0);
       setEditScore(res.user.score || 0);
       setEditXp(res.user.xp || 0);
+      setGamesList(res.recent_games || []);
+      setGamesTotal(res.recent_games?.length || 0);
+      setPurchasesList(res.purchases || []);
+      setPurchasesTotal(res.purchases?.length || 0);
     } catch (err: any) {
       onNotify(err.message, 'error');
       onClose();
@@ -88,16 +113,60 @@ export const UserDetailsModal: React.FC<UserDetailsModalProps> = ({
     }
   };
 
+  const loadUserGames = async (uid: string, targetPage: number) => {
+    setLoadingGames(true);
+    try {
+      const res = await ApiService.getGameHistory({ user_id: uid, page: targetPage, limit: 10 });
+      setGamesList(res.items || []);
+      setGamesTotal(res.total || 0);
+      setGamesTotalPages(res.total_pages || 1);
+    } catch {
+      // keep existing
+    } finally {
+      setLoadingGames(false);
+    }
+  };
+
+  const loadUserPurchases = async (uid: string, targetPage: number) => {
+    setLoadingPurchases(true);
+    try {
+      const res = await ApiService.getPurchases({ user_id: uid, page: targetPage, limit: 10 });
+      setPurchasesList(res.items || []);
+      setPurchasesTotal(res.total || 0);
+      setPurchasesTotalPages(res.total_pages || 1);
+    } catch {
+      // keep existing
+    } finally {
+      setLoadingPurchases(false);
+    }
+  };
+
   useEffect(() => {
     if (userId) {
       setTab(initialTab || 'overview');
       setNoticeTitle('');
       setNoticeMessage('');
+      setGamesPage(1);
+      setPurchasesPage(1);
       loadDetails(userId);
+      loadUserGames(userId, 1);
+      loadUserPurchases(userId, 1);
     } else {
       setDetails(null);
     }
   }, [userId, initialTab]);
+
+  useEffect(() => {
+    if (userId && tab === 'games') {
+      loadUserGames(userId, gamesPage);
+    }
+  }, [userId, tab, gamesPage]);
+
+  useEffect(() => {
+    if (userId && tab === 'purchases') {
+      loadUserPurchases(userId, purchasesPage);
+    }
+  }, [userId, tab, purchasesPage]);
 
   if (!userId) return null;
 
@@ -200,7 +269,7 @@ export const UserDetailsModal: React.FC<UserDetailsModalProps> = ({
                     className={`segmented-btn ${tab === 'games' ? 'active' : ''}`}
                     onClick={() => setTab('games')}
                   >
-                    {lang === 'fa' ? 'بازی‌ها' : 'Matches'} ({details.recent_games.length})
+                    {lang === 'fa' ? 'بازی‌ها' : 'Matches'} ({formatNumber(gamesTotal, lang)})
                   </button>
                   <button
                     type="button"
@@ -209,7 +278,7 @@ export const UserDetailsModal: React.FC<UserDetailsModalProps> = ({
                     className={`segmented-btn ${tab === 'purchases' ? 'active' : ''}`}
                     onClick={() => setTab('purchases')}
                   >
-                    {lang === 'fa' ? 'خریدها' : 'Purchases'} ({details.purchases.length})
+                    {lang === 'fa' ? 'خریدها' : 'Purchases'} ({formatNumber(purchasesTotal, lang)})
                   </button>
                   {canWriteUsers && (
                     <button
@@ -303,12 +372,30 @@ export const UserDetailsModal: React.FC<UserDetailsModalProps> = ({
                           {user.is_active === false ? (lang === 'fa' ? 'مسدود' : 'Banned') : lang === 'fa' ? 'فعال' : 'Active'}
                         </span>
                       </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border-subtle)' }}>
                         <span className="text-muted">{lang === 'fa' ? 'کلن فعلی' : 'Clan'}</span>
                         <span>{details.clan ? `${details.clan.name} [${details.clan.tag}]` : '—'}</span>
                       </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0' }}>
+                        <span className="text-muted">{lang === 'fa' ? 'شناسه دستگاه' : 'Device ID'}</span>
+                        <span className="mono text-secondary" style={{ fontSize: 11.5 }}>{user.device_id || '—'}</span>
+                      </div>
                     </div>
                   </div>
+
+                  {user.is_active === false && (user.ban_reason || user.ban_until) && (
+                    <div className="alert-banner danger" style={{ marginBottom: 0 }}>
+                      <div style={{ fontSize: 12.5 }}>
+                        <strong>{lang === 'fa' ? 'علت مسدودی:' : 'Ban Reason:'}</strong>{' '}
+                        <span>{user.ban_reason || '—'}</span>
+                        {user.ban_until && (
+                          <span className="mono" style={{ marginInlineStart: 12 }}>
+                            ({lang === 'fa' ? 'تا' : 'Until'} {formatDateTime(user.ban_until, lang)})
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -322,17 +409,24 @@ export const UserDetailsModal: React.FC<UserDetailsModalProps> = ({
                         <th>{lang === 'fa' ? 'حالت' : 'Mode'}</th>
                         <th>{lang === 'fa' ? 'نتیجه' : 'Outcome'}</th>
                         <th>{lang === 'fa' ? 'تاریخ' : 'Date'}</th>
+                        {onOpenGameDetails && <th style={{ width: 60 }}>{lang === 'fa' ? 'راندها' : 'Rounds'}</th>}
                       </tr>
                     </thead>
                     <tbody>
-                      {details.recent_games.length === 0 ? (
+                      {loadingGames ? (
+                        Array.from({ length: 4 }).map((_, i) => (
+                          <tr key={i}>
+                            <td colSpan={onOpenGameDetails ? 6 : 5}><div className="skeleton" style={{ height: 18 }} /></td>
+                          </tr>
+                        ))
+                      ) : gamesList.length === 0 ? (
                         <tr>
-                          <td colSpan={5} style={{ textAlign: 'center', padding: 24 }} className="text-muted">
+                          <td colSpan={onOpenGameDetails ? 6 : 5} style={{ textAlign: 'center', padding: 24 }} className="text-muted">
                             {lang === 'fa' ? 'سابقه‌ای یافت نشد.' : 'No recent matches.'}
                           </td>
                         </tr>
                       ) : (
-                        details.recent_games.map((g) => (
+                        gamesList.map((g) => (
                           <tr key={g._id}>
                             <td className="mono text-muted" style={{ fontSize: 11.5 }}>{g._id}</td>
                             <td>{(g.game_types || []).join(' · ')}</td>
@@ -349,11 +443,30 @@ export const UserDetailsModal: React.FC<UserDetailsModalProps> = ({
                             <td className="mono text-secondary" style={{ fontSize: 12 }}>
                               {formatDateTime(g.start_date, lang)}
                             </td>
+                            {onOpenGameDetails && (
+                              <td>
+                                <button
+                                  type="button"
+                                  className="btn-icon sm"
+                                  onClick={() => onOpenGameDetails(g._id)}
+                                  title={lang === 'fa' ? 'مشاهده راندها' : 'Inspect Rounds'}
+                                >
+                                  <Eye size={13} />
+                                </button>
+                              </td>
+                            )}
                           </tr>
                         ))
                       )}
                     </tbody>
                   </table>
+                  <Pagination
+                    page={gamesPage}
+                    totalPages={gamesTotalPages}
+                    total={gamesTotal}
+                    onPageChange={setGamesPage}
+                    lang={lang}
+                  />
                 </div>
               )}
 
@@ -363,30 +476,50 @@ export const UserDetailsModal: React.FC<UserDetailsModalProps> = ({
                     <thead>
                       <tr>
                         <th>{lang === 'fa' ? 'محصول' : 'SKU'}</th>
+                        <th>{lang === 'fa' ? 'سکه' : 'Coins'}</th>
                         <th>{lang === 'fa' ? 'مارکت' : 'Store'}</th>
                         <th>{lang === 'fa' ? 'تاریخ' : 'Date'}</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {details.purchases.length === 0 ? (
+                      {loadingPurchases ? (
+                        Array.from({ length: 4 }).map((_, i) => (
+                          <tr key={i}>
+                            <td colSpan={4}><div className="skeleton" style={{ height: 18 }} /></td>
+                          </tr>
+                        ))
+                      ) : purchasesList.length === 0 ? (
                         <tr>
-                          <td colSpan={3} style={{ textAlign: 'center', padding: 24 }} className="text-muted">
+                          <td colSpan={4} style={{ textAlign: 'center', padding: 24 }} className="text-muted">
                             {lang === 'fa' ? 'خریدی ثبت نشده است.' : 'No purchases recorded.'}
                           </td>
                         </tr>
                       ) : (
-                        details.purchases.map((p) => (
-                          <tr key={p._id}>
-                            <td className="mono text-accent">{p.product_id}</td>
-                            <td>{p.market_type}</td>
-                            <td className="mono text-secondary" style={{ fontSize: 12 }}>
-                              {formatDateTime(p.date, lang)}
-                            </td>
-                          </tr>
-                        ))
+                        purchasesList.map((p) => {
+                          const coins = p.coin_amount || STORE_COIN_PACKS[p.product_id] || 0;
+                          return (
+                            <tr key={p._id}>
+                              <td className="mono text-accent">#{p.product_id}</td>
+                              <td className="mono text-emerald">
+                                {coins > 0 ? `+${formatNumber(coins, lang)}` : '—'}
+                              </td>
+                              <td>{p.market_type}</td>
+                              <td className="mono text-secondary" style={{ fontSize: 12 }}>
+                                {formatDateTime(p.date, lang)}
+                              </td>
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
+                  <Pagination
+                    page={purchasesPage}
+                    totalPages={purchasesTotalPages}
+                    total={purchasesTotal}
+                    onPageChange={setPurchasesPage}
+                    lang={lang}
+                  />
                 </div>
               )}
 
@@ -742,7 +875,23 @@ export const ClanDetailsModal: React.FC<ClanDetailsModalProps> = ({
 }) => {
   const [data, setData] = useState<{ clan: ClanItem; members: ClanMemberItem[]; challenges: any[] } | null>(null);
   const [loading, setLoading] = useState(false);
-  const [tab, setTab] = useState<'members' | 'edit'>('members');
+  const [tab, setTab] = useState<'members' | 'challenges' | 'edit'>('members');
+
+  // Paginated Members
+  const [membersList, setMembersList] = useState<ClanMemberItem[]>([]);
+  const [membersPage, setMembersPage] = useState(1);
+  const [membersTotal, setMembersTotal] = useState(0);
+  const [membersTotalPages, setMembersTotalPages] = useState(1);
+  const [memberSearchInput, setMemberSearchInput] = useState('');
+  const [memberAppliedSearch, setMemberAppliedSearch] = useState('');
+  const [loadingMembers, setLoadingMembers] = useState(false);
+
+  // Paginated Challenges
+  const [challengesList, setChallengesList] = useState<any[]>([]);
+  const [challengesPage, setChallengesPage] = useState(1);
+  const [challengesTotal, setChallengesTotal] = useState(0);
+  const [challengesTotalPages, setChallengesTotalPages] = useState(1);
+  const [loadingChallenges, setLoadingChallenges] = useState(false);
 
   const [editName, setEditName] = useState('');
   const [editTag, setEditTag] = useState('');
@@ -752,6 +901,38 @@ export const ClanDetailsModal: React.FC<ClanDetailsModalProps> = ({
   const [saving, setSaving] = useState(false);
 
   const canManageClans = hasAdminPermission(currentAdmin, 'clans:manage');
+
+  const loadMembers = async (cid: string, targetPage: number, searchVal: string) => {
+    setLoadingMembers(true);
+    try {
+      const res = await ApiService.getClanMembers(cid, {
+        page: targetPage,
+        limit: 12,
+        search: searchVal || undefined,
+      });
+      setMembersList(res.items || []);
+      setMembersTotal(res.total || 0);
+      setMembersTotalPages(res.total_pages || 1);
+    } catch {
+      // keep existing
+    } finally {
+      setLoadingMembers(false);
+    }
+  };
+
+  const loadChallenges = async (cid: string, targetPage: number) => {
+    setLoadingChallenges(true);
+    try {
+      const res = await ApiService.getClanChallenges(cid, { page: targetPage, limit: 10 });
+      setChallengesList(res.items || []);
+      setChallengesTotal(res.total || 0);
+      setChallengesTotalPages(res.total_pages || 1);
+    } catch {
+      // keep existing
+    } finally {
+      setLoadingChallenges(false);
+    }
+  };
 
   const loadClan = async (cid: string) => {
     setLoading(true);
@@ -763,6 +944,10 @@ export const ClanDetailsModal: React.FC<ClanDetailsModalProps> = ({
       setEditDesc(res.clan.description || '');
       setEditLevel(res.clan.level || 1);
       setEditTrophies(res.clan.trophies || 0);
+      setMembersList(res.members || []);
+      setMembersTotal(res.members?.length || 0);
+      setChallengesList(res.challenges || []);
+      setChallengesTotal(res.challenges?.length || 0);
     } catch (err: any) {
       onNotify(err.message, 'error');
       onClose();
@@ -774,11 +959,29 @@ export const ClanDetailsModal: React.FC<ClanDetailsModalProps> = ({
   useEffect(() => {
     if (clanId) {
       setTab('members');
+      setMembersPage(1);
+      setMemberSearchInput('');
+      setMemberAppliedSearch('');
+      setChallengesPage(1);
       loadClan(clanId);
+      loadMembers(clanId, 1, '');
+      loadChallenges(clanId, 1);
     } else {
       setData(null);
     }
   }, [clanId]);
+
+  useEffect(() => {
+    if (clanId && tab === 'members') {
+      loadMembers(clanId, membersPage, memberAppliedSearch);
+    }
+  }, [clanId, tab, membersPage, memberAppliedSearch]);
+
+  useEffect(() => {
+    if (clanId && tab === 'challenges') {
+      loadChallenges(clanId, challengesPage);
+    }
+  }, [clanId, tab, challengesPage]);
 
   if (!clanId) return null;
 
@@ -820,6 +1023,7 @@ export const ClanDetailsModal: React.FC<ClanDetailsModalProps> = ({
           await ApiService.removeClanMember(data.clan._id, member.user_id);
           onNotify(lang === 'fa' ? 'عضو از کلن اخراج شد.' : 'Member removed from clan.', 'success');
           await loadClan(data.clan._id);
+          await loadMembers(data.clan._id, membersPage, memberAppliedSearch);
           onSuccess();
         } catch (err: any) {
           onNotify(err.message, 'error');
@@ -856,7 +1060,17 @@ export const ClanDetailsModal: React.FC<ClanDetailsModalProps> = ({
                     className={`segmented-btn ${tab === 'members' ? 'active' : ''}`}
                     onClick={() => setTab('members')}
                   >
-                    {lang === 'fa' ? 'اعضای کلن' : 'Members'} ({data.members.length})
+                    {lang === 'fa' ? 'اعضای کلن' : 'Members'} ({formatNumber(membersTotal, lang)})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === 'challenges'}
+                    className={`segmented-btn ${tab === 'challenges' ? 'active' : ''}`}
+                    onClick={() => setTab('challenges')}
+                  >
+                    <Trophy size={13} />
+                    <span>{lang === 'fa' ? 'چالش‌ها' : 'Challenges'} ({formatNumber(challengesTotal, lang)})</span>
                   </button>
                   {canManageClans && (
                     <button
@@ -880,61 +1094,165 @@ export const ClanDetailsModal: React.FC<ClanDetailsModalProps> = ({
               </div>
 
               {tab === 'members' ? (
+                <>
+                  <div className="toolbar" style={{ marginBottom: 12 }}>
+                    <form
+                      className="search-box"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        setMembersPage(1);
+                        setMemberAppliedSearch(memberSearchInput.trim());
+                      }}
+                    >
+                      <Search size={14} className="search-icon" />
+                      <input
+                        type="text"
+                        className="input-field"
+                        value={memberSearchInput}
+                        onChange={(e) => setMemberSearchInput(e.target.value)}
+                        placeholder={lang === 'fa' ? 'جستجوی عضو یا نقش...' : 'Search member or role...'}
+                      />
+                      {(memberSearchInput || memberAppliedSearch) && (
+                        <button
+                          type="button"
+                          className="search-clear"
+                          onClick={() => {
+                            setMemberSearchInput('');
+                            setMemberAppliedSearch('');
+                            setMembersPage(1);
+                          }}
+                        >
+                          <X size={13} />
+                        </button>
+                      )}
+                    </form>
+                  </div>
+                  <div className="table-wrap">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>{lang === 'fa' ? 'بازیکن' : 'Player'}</th>
+                          <th>{lang === 'fa' ? 'نقش' : 'Role'}</th>
+                          <th>{lang === 'fa' ? 'عضویت' : 'Joined'}</th>
+                          {canManageClans && <th style={{ width: 70 }}>{lang === 'fa' ? 'اخراج' : 'Kick'}</th>}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {loadingMembers ? (
+                          Array.from({ length: 4 }).map((_, i) => (
+                            <tr key={i}>
+                              <td colSpan={canManageClans ? 4 : 3}><div className="skeleton" style={{ height: 18 }} /></td>
+                            </tr>
+                          ))
+                        ) : membersList.length === 0 ? (
+                          <tr>
+                            <td colSpan={canManageClans ? 4 : 3} style={{ textAlign: 'center', padding: 20 }} className="text-muted">
+                              {lang === 'fa' ? 'عضوی ثبت نشده است.' : 'No members listed.'}
+                            </td>
+                          </tr>
+                        ) : (
+                          membersList.map((m) => (
+                            <tr key={m._id || m.user_id}>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="link-btn"
+                                  onClick={() => {
+                                    onClose();
+                                    onInspectUserById(m.user_id);
+                                  }}
+                                >
+                                  {m.username || m.user_id}
+                                </button>
+                                <div className="mono text-muted" style={{ fontSize: 11 }}>{m.user_id}</div>
+                              </td>
+                              <td><span className="tag">{m.role || 'member'}</span></td>
+                              <td className="mono text-secondary" style={{ fontSize: 12 }}>
+                                {formatDateTime(m.joined_at, lang)}
+                              </td>
+                              {canManageClans && (
+                                <td>
+                                  <button
+                                    type="button"
+                                    className="btn-icon sm danger"
+                                    onClick={() => handleKickMember(m)}
+                                    title={lang === 'fa' ? 'اخراج از کلن' : 'Remove from clan'}
+                                    aria-label={`Kick ${m.username || m.user_id}`}
+                                  >
+                                    <UserMinus size={14} />
+                                  </button>
+                                </td>
+                              )}
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                    <Pagination
+                      page={membersPage}
+                      totalPages={membersTotalPages}
+                      total={membersTotal}
+                      onPageChange={setMembersPage}
+                      lang={lang}
+                    />
+                  </div>
+                </>
+              ) : tab === 'challenges' ? (
                 <div className="table-wrap">
                   <table className="data-table">
                     <thead>
                       <tr>
-                        <th>{lang === 'fa' ? 'بازیکن' : 'Player'}</th>
-                        <th>{lang === 'fa' ? 'نقش' : 'Role'}</th>
-                        <th>{lang === 'fa' ? 'عضویت' : 'Joined'}</th>
-                        {canManageClans && <th style={{ width: 70 }}>{lang === 'fa' ? 'اخراج' : 'Kick'}</th>}
+                        <th>{lang === 'fa' ? 'شناسه' : 'ID'}</th>
+                        <th>{lang === 'fa' ? 'نوع / جزئیات' : 'Type / Details'}</th>
+                        <th>{lang === 'fa' ? 'وضعیت' : 'Status'}</th>
+                        <th>{lang === 'fa' ? 'تاریخ' : 'Created'}</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {data.members.length === 0 ? (
+                      {loadingChallenges ? (
+                        Array.from({ length: 3 }).map((_, i) => (
+                          <tr key={i}>
+                            <td colSpan={4}><div className="skeleton" style={{ height: 18 }} /></td>
+                          </tr>
+                        ))
+                      ) : challengesList.length === 0 ? (
                         <tr>
-                          <td colSpan={canManageClans ? 4 : 3} style={{ textAlign: 'center', padding: 20 }} className="text-muted">
-                            {lang === 'fa' ? 'عضوی ثبت نشده است.' : 'No members listed.'}
+                          <td colSpan={4} style={{ textAlign: 'center', padding: 20 }} className="text-muted">
+                            {lang === 'fa' ? 'چالشی برای این کلن ثبت نشده است.' : 'No clan challenges recorded.'}
                           </td>
                         </tr>
                       ) : (
-                        data.members.map((m) => (
-                          <tr key={m._id || m.user_id}>
+                        challengesList.map((ch, idx) => (
+                          <tr key={ch._id || idx}>
+                            <td className="mono text-muted" style={{ fontSize: 11.5 }}>{ch._id || '—'}</td>
                             <td>
-                              <button
-                                type="button"
-                                className="link-btn"
-                                onClick={() => {
-                                  onClose();
-                                  onInspectUserById(m.user_id);
-                                }}
-                              >
-                                {m.username || m.user_id}
-                              </button>
-                              <div className="mono text-muted" style={{ fontSize: 11 }}>{m.user_id}</div>
+                              <div style={{ fontWeight: 600 }}>{ch.game_type || ch.title || 'Clan Challenge'}</div>
+                              {ch.target_score !== undefined && (
+                                <div className="mono text-muted" style={{ fontSize: 11.5 }}>
+                                  {formatNumber(ch.current_score || 0, lang)} / {formatNumber(ch.target_score, lang)}
+                                </div>
+                              )}
                             </td>
-                            <td><span className="tag">{m.role || 'member'}</span></td>
+                            <td>
+                              <span className={`tag ${ch.status === 'completed' || ch.is_completed ? 'emerald' : 'accent'}`}>
+                                {ch.status || (ch.is_completed ? 'Completed' : 'Active')}
+                              </span>
+                            </td>
                             <td className="mono text-secondary" style={{ fontSize: 12 }}>
-                              {formatDateTime(m.joined_at, lang)}
+                              {formatDateTime(ch.created_at, lang)}
                             </td>
-                            {canManageClans && (
-                              <td>
-                                <button
-                                  type="button"
-                                  className="btn-icon sm danger"
-                                  onClick={() => handleKickMember(m)}
-                                  title={lang === 'fa' ? 'اخراج از کلن' : 'Remove from clan'}
-                                  aria-label={`Kick ${m.username || m.user_id}`}
-                                >
-                                  <UserMinus size={14} />
-                                </button>
-                              </td>
-                            )}
                           </tr>
                         ))
                       )}
                     </tbody>
                   </table>
+                  <Pagination
+                    page={challengesPage}
+                    totalPages={challengesTotalPages}
+                    total={challengesTotal}
+                    onPageChange={setChallengesPage}
+                    lang={lang}
+                  />
                 </div>
               ) : (
                 <form onSubmit={handleSaveClan}>
